@@ -9,7 +9,7 @@ import {
 import { loadLibrary, saveLibrary } from "./storage.js";
 
 const image = (id, width = 900) => `https://images.unsplash.com/${id}?auto=format&fit=crop&w=${width}&q=85`;
-const DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.file";
+const DRIVE_SCOPE = "openid email profile https://www.googleapis.com/auth/drive.file";
 const DRIVE_FOLDER_NAME = "Photos Library Backup";
 const DRIVE_MANIFEST_NAME = "Photos Library Sync.json";
 const DRIVE_MANIFEST_MARKER = "photosLibraryManifest";
@@ -124,6 +124,47 @@ function restoreDriveToken(clientId) {
     }
   });
   return promise;
+}
+
+async function getGoogleAccount(accessToken) {
+  const response = await fetch("https://www.googleapis.com/oauth2/v3/userinfo", {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+  if (!response.ok) {
+    throw new Error(`Could not identify the signed-in Google account (${response.status}).`);
+  }
+  const profile = await response.json();
+  if (!profile.sub || !profile.email || profile.email_verified !== true) {
+    throw new Error("Google did not return a verified account identity.");
+  }
+  return {
+    id: profile.sub,
+    email: profile.email,
+    name: profile.name || profile.email,
+    picture: profile.picture || "",
+  };
+}
+
+function googleLibraryOwner(accountId) {
+  return `google:${accountId}`;
+}
+
+function driveFolderStorageKey(accountId) {
+  return accountId
+    ? `photos-drive-folder-id:${accountId}`
+    : "photos-drive-folder-id";
+}
+
+function personNamesStorageKey(ownerId) {
+  return ownerId === "local" ? "photos-person-names" : `photos-person-names:${ownerId}`;
+}
+
+function readPersonNames(ownerId) {
+  try {
+    return JSON.parse(localStorage.getItem(personNamesStorageKey(ownerId)) || "{}");
+  } catch {
+    return {};
+  }
 }
 
 async function driveRequest(accessToken, url, options = {}) {
@@ -508,13 +549,14 @@ const navItems = [
 function App() {
   const [photos, setPhotos] = useState(starterPhotos);
   const [albums, setAlbums] = useState(initialAlbums);
-  const [personNames, setPersonNames] = useState(() => {
-    try {
-      return JSON.parse(localStorage.getItem("photos-person-names") || "{}");
-    } catch {
-      return {};
-    }
+  const [storageOwnerId, setStorageOwnerId] = useState(() => {
+    const accountId = localStorage.getItem("photos-drive-account-id");
+    return accountId ? googleLibraryOwner(accountId) : "local";
   });
+  const [driveIdentityChecked, setDriveIdentityChecked] = useState(() =>
+    !localStorage.getItem("photos-drive-account-id"),
+  );
+  const [personNames, setPersonNames] = useState(() => readPersonNames(storageOwnerId));
   const [view, setView] = useState("photos");
   const [activePersonId, setActivePersonId] = useState(null);
   const [peopleSort, setPeopleSort] = useState("count");
@@ -569,7 +611,11 @@ function App() {
     localStorage.getItem("photos-drive-client-id") || GOOGLE_CLIENT_ID_FROM_ENV,
   );
   const [driveConnected, setDriveConnected] = useState(false);
-  const [driveFolderId, setDriveFolderId] = useState(() => localStorage.getItem("photos-drive-folder-id") || "");
+  const [driveAccount, setDriveAccount] = useState(null);
+  const [driveFolderId, setDriveFolderId] = useState(() => {
+    const accountId = localStorage.getItem("photos-drive-account-id");
+    return localStorage.getItem(driveFolderStorageKey(accountId)) || "";
+  });
   const [googleIdentityReady, setGoogleIdentityReady] = useState(Boolean(window.google?.accounts?.oauth2));
   const [uploadMenu, setUploadMenu] = useState(false);
   const [afterDark, setAfterDark] = useState(() => localStorage.getItem("photos-theme") === "after-dark");
@@ -590,9 +636,18 @@ function App() {
   const albumSyncSnapshotRef = useRef(new Map());
 
   useEffect(() => {
+    if (!driveIdentityChecked) return undefined;
     let cancelled = false;
-    loadLibrary().then((savedLibrary) => {
-      if (cancelled || !savedLibrary) return;
+    setStorageReady(false);
+    loadLibrary(storageOwnerId).then((savedLibrary) => {
+      if (cancelled) return;
+      if (!savedLibrary) {
+        photoSyncSnapshotRef.current = new Map();
+        albumSyncSnapshotRef.current = new Map();
+        setPhotos(starterPhotos);
+        setAlbums(initialAlbums);
+        return;
+      }
       photoSyncSnapshotRef.current = new Map(savedLibrary.photos.map((photo) => [
         String(photo.id),
         { signature: photoSyncSignature(photo), syncUpdatedAt: photo.syncUpdatedAt },
@@ -604,12 +659,18 @@ function App() {
       setPhotos(savedLibrary.photos);
       setAlbums(savedLibrary.albums);
     }).catch((error) => {
-      if (!cancelled) setNotice(error instanceof Error ? error.message : "Could not load your saved library.");
+      if (!cancelled) {
+        photoSyncSnapshotRef.current = new Map();
+        albumSyncSnapshotRef.current = new Map();
+        setPhotos(starterPhotos);
+        setAlbums(initialAlbums);
+        setNotice(error instanceof Error ? error.message : "Could not load your saved library.");
+      }
     }).finally(() => {
       if (!cancelled) setStorageReady(true);
     });
     return () => { cancelled = true; };
-  }, []);
+  }, [storageOwnerId, driveIdentityChecked]);
 
   useEffect(() => {
     if (!storageReady) return;
@@ -656,20 +717,20 @@ function App() {
   useEffect(() => {
     if (!storageReady) return undefined;
     const timer = window.setTimeout(() => {
-      saveLibrary(photos, albums).catch((error) => {
+      saveLibrary(photos, albums, storageOwnerId).catch((error) => {
         setNotice(error instanceof Error ? error.message : "Could not save your photo library.");
       });
     }, 350);
     return () => window.clearTimeout(timer);
-  }, [photos, albums, storageReady]);
+  }, [photos, albums, storageReady, storageOwnerId]);
 
   useEffect(() => {
     localStorage.setItem("photos-theme", afterDark ? "after-dark" : "light");
   }, [afterDark]);
 
   useEffect(() => {
-    localStorage.setItem("photos-person-names", JSON.stringify(personNames));
-  }, [personNames]);
+    localStorage.setItem(personNamesStorageKey(storageOwnerId), JSON.stringify(personNames));
+  }, [personNames, storageOwnerId]);
 
   useEffect(() => {
     localStorage.setItem("photos-backup-settings", JSON.stringify(backupSettings));
@@ -683,22 +744,35 @@ function App() {
 
   useEffect(() => {
     const clientId = driveClientId.trim();
-    if (!clientId.endsWith(".apps.googleusercontent.com")) return undefined;
+    if (!clientId.endsWith(".apps.googleusercontent.com")) {
+      if (!driveIdentityChecked) {
+        setDriveAccount(null);
+        setDriveConnected(false);
+        setDriveIdentityChecked(true);
+        setStorageOwnerId("local");
+        setDriveFolderId(localStorage.getItem(driveFolderStorageKey(null)) || "");
+      }
+      return undefined;
+    }
     let active = true;
     setGoogleIdentityReady(Boolean(window.google?.accounts?.oauth2));
     restoreDriveToken(clientId)
-      .then((token) => {
+      .then(async (token) => {
+        const account = await getGoogleAccount(token.accessToken);
         if (!active) return;
         setGoogleIdentityReady(true);
-        driveToken.current = token;
-        setDriveConnected(true);
+        return activateGoogleDriveAccount(token, account);
       })
       .catch((error) => {
         if (active) {
           setGoogleIdentityReady(Boolean(window.google?.accounts?.oauth2));
           driveToken.current = null;
           setDriveConnected(false);
-          setNotice(error instanceof Error ? error.message : "Could not restore Google Drive access.");
+          setDriveAccount(null);
+          setDriveIdentityChecked(true);
+          setStorageOwnerId("local");
+          setDriveFolderId(localStorage.getItem(driveFolderStorageKey(null)) || "");
+          setNotice(error instanceof Error ? error.message : "Could not restore Google account access.");
         }
       });
     return () => { active = false; };
@@ -1064,6 +1138,43 @@ function App() {
     setNotice("Local face data removed.");
   }
 
+  async function activateGoogleDriveAccount(token, account) {
+    const ownerId = googleLibraryOwner(account.id);
+    if (ownerId !== storageOwnerId) {
+      if (storageReady) {
+        await saveLibrary(photos, albums, storageOwnerId);
+      }
+
+      if (storageOwnerId === "local" && !localStorage.getItem("photos-library-legacy-owner")) {
+        await claimLegacyLibrary(account.id);
+        const legacyNames = localStorage.getItem(personNamesStorageKey("local"));
+        if (legacyNames) {
+          localStorage.setItem(personNamesStorageKey(ownerId), legacyNames);
+          localStorage.removeItem(personNamesStorageKey("local"));
+        }
+        localStorage.setItem("photos-library-legacy-owner", account.id);
+      }
+
+      setStorageReady(false);
+      setStorageOwnerId(ownerId);
+      setPersonNames(readPersonNames(ownerId));
+      setDriveFolderId(localStorage.getItem(driveFolderStorageKey(account.id)) || "");
+      setPhotos(starterPhotos);
+      setAlbums(initialAlbums);
+      setSelected([]);
+      setActivePhoto(null);
+      setActiveAlbum(null);
+      setView("photos");
+    }
+
+    localStorage.setItem("photos-drive-account-id", account.id);
+    localStorage.setItem("photos-drive-account-email", account.email);
+    setDriveAccount(account);
+    driveToken.current = token;
+    setDriveConnected(true);
+    setDriveIdentityChecked(true);
+  }
+
   async function connectGoogleDrive() {
     const clientId = driveClientId.trim();
     if (!clientId) {
@@ -1079,10 +1190,10 @@ function App() {
         ? window.google
         : await loadGoogleIdentity();
       const token = await requestDriveToken(clientId, "select_account", google);
-      driveToken.current = token;
-      setDriveConnected(true);
+      const account = await getGoogleAccount(token.accessToken);
+      await activateGoogleDriveAccount(token, account);
       setBackupSettings((current) => ({ ...current, enabled: true }));
-      setNotice("Google Drive connected for this browser session.");
+      setNotice(`Signed in as ${account.email}. This account has its own private library and Google Drive backup.`);
     } catch (error) {
       const message = error instanceof Error ? error.message : "Could not connect Google Drive.";
       setNotice(message.toLowerCase().includes("origin")
@@ -1104,8 +1215,22 @@ function App() {
     }
     driveToken.current = null;
     setDriveConnected(false);
+    setDriveAccount(null);
+    localStorage.removeItem("photos-drive-account-id");
+    localStorage.removeItem("photos-drive-account-email");
+    setStorageReady(false);
+    setStorageOwnerId("local");
+    setPersonNames(readPersonNames("local"));
+    setDriveFolderId(localStorage.getItem(driveFolderStorageKey(null)) || "");
+    setPhotos(starterPhotos);
+    setAlbums(initialAlbums);
+    setSelected([]);
+    setActivePhoto(null);
+    setActiveAlbum(null);
+    setView("photos");
+    setDriveIdentityChecked(true);
     setBackupSettings((current) => ({ ...current, enabled: false }));
-    setNotice("Google Drive disconnected from this browser.");
+    setNotice("Google account signed out. Its photos remain private in its account library and Drive.");
   }
 
   async function backupToGoogleDrive({ pendingOnly = false, automatic = false } = {}) {
@@ -1154,7 +1279,7 @@ function App() {
       }
       const folderId = await getDriveFolder(token.accessToken, driveFolderId);
       setDriveFolderId(folderId);
-      localStorage.setItem("photos-drive-folder-id", folderId);
+      localStorage.setItem(driveFolderStorageKey(driveAccount?.id), folderId);
 
       let completed = 0;
       const backedUpPhotos = new Map(photos.map((photo) => [String(photo.id), photo]));
@@ -1215,7 +1340,7 @@ function App() {
 
       const folderId = await getDriveFolder(token.accessToken, driveFolderId);
       setDriveFolderId(folderId);
-      localStorage.setItem("photos-drive-folder-id", folderId);
+      localStorage.setItem(driveFolderStorageKey(driveAccount?.id), folderId);
 
       const manifestFile = await findDriveManifest(token.accessToken, folderId);
       const remoteManifest = await readDriveManifest(token.accessToken, manifestFile)
@@ -1633,6 +1758,10 @@ function App() {
     : 1;
   const sortLabels = { auto: "Auto", oldest: "Oldest", name: "Name", place: "Location" };
 
+  if (!storageReady) {
+    return <div className="app-loading" role="status">Loading your private library…</div>;
+  }
+
   return (
     <div
       className={`app-shell ${afterDark ? "theme-after-dark" : ""}`}
@@ -1676,7 +1805,9 @@ function App() {
           <button className="icon-button theme-toggle" aria-label={afterDark ? "Switch to light theme" : "Switch to after-dark theme"} title={afterDark ? "Switch to light theme" : "Switch to after-dark theme"} onClick={() => setAfterDark((current) => !current)}>{afterDark ? <Sun size={19} /> : <Moon size={19} />}</button>
           <button className="upload-button" onClick={() => setUploadMenu(!uploadMenu)}><Plus size={19} /><span>Create</span><ChevronDown size={15} /></button>
           {uploadMenu && <div className="create-menu"><button onClick={() => { setCreatingAlbum(true); setUploadMenu(false); }}><Image size={17} /> Create album</button><button onClick={() => { fileInput.current?.click(); setUploadMenu(false); }}><Upload size={17} /> Upload photos</button><button onClick={() => { setFullScreenUpload(true); setUploadMenu(false); }}><LayoutGrid size={17} /> Full-screen uploader</button></div>}
-          <button className="avatar" aria-label="Account">A</button>
+          <button className="avatar" aria-label={driveAccount ? `Google account ${driveAccount.email}` : "Sign in with Google"} title={driveAccount?.email || "Account settings"} onClick={() => navigate("backup")}>
+            {driveAccount?.email?.[0]?.toUpperCase() || "A"}
+          </button>
         </div>
         <input ref={fileInput} className="hidden-input" type="file" accept="image/*,video/*" multiple onChange={(event) => uploadFiles(event.target.files)} />
       </header>
@@ -1894,12 +2025,12 @@ function App() {
               <div className="feature-intro"><span className="feature-icon"><Cloud size={22} /></span><div><h2>Back up & sync your library</h2><p>Keep uploaded photos and library details available on your laptop and phone with Google Drive.</p></div></div>
               <div className={driveConnected ? "backup-connected-notice" : "backup-demo-notice"}>
                 {driveConnected ? <Check size={19} /> : <Info size={19} />}
-                <div><strong>{driveConnected ? "Google Drive connected" : "Google Drive needs app setup"}</strong><p>{driveConnected ? "A fresh access token is requested automatically when the app loads; it stays in memory only. If Google requires an interactive sign-in, select Connect Google Drive." : "Create a Google OAuth Web client ID, enable the Google Drive API, and add this site’s origin to the authorized JavaScript origins. Then enter the client ID below."}</p></div>
+                <div><strong>{driveConnected ? `Signed in as ${driveAccount?.email || "Google account"}` : "Sign in with Google"}</strong><p>{driveConnected ? "This account has a separate local library and Google Drive folder. Access tokens stay in memory only." : "Sign in to keep your photo library private to your Google account and sync it through that account’s Google Drive."}</p></div>
                 <span>{driveConnected ? "CONNECTED" : "SETUP"}</span>
               </div>
               <div className="backup-provider-card">
                 <span className="drive-mark" aria-hidden="true"><span /><span /><span /></span>
-                <div><strong>Google Drive</strong><small>Media and a private library sync file go to “Photos Library Backup”.</small></div>
+                <div><strong>Google Drive</strong><small>{driveAccount ? `Signed in as ${driveAccount.email}. Media and library sync stay in this account.` : "Sign in to use your private Google Drive library."}</small></div>
                 <span className={driveConnected ? "provider-status provider-connected" : "provider-status"}>{driveConnected ? "Connected this session" : "Not connected"}</span>
               </div>
               <div className="drive-setup-card">
@@ -1908,8 +2039,8 @@ function App() {
                 <small>Client IDs are public identifiers, not passwords. Only use a Web application client you created in your Google Cloud project.</small>
                 <div className="drive-setup-help"><strong>Setup checklist</strong><ol><li>Deploy this project to Vercel and open its HTTPS site.</li><li>Enable the Google Drive API in Google Cloud Console.</li><li>Create an OAuth client ID for a Web application.</li><li>Add <code>{window.location.origin}</code> exactly as an authorized JavaScript origin. Do not add a path or trailing slash.</li><li>If the consent screen is in testing, add your Google account as a test user.</li></ol><a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noreferrer">Open Google Cloud credentials <ChevronRight size={14} /></a></div>
                 <div className="drive-connect-actions">
-                  <button className="primary-cta" disabled={!driveClientId.trim() || backupRunning || (!driveConnected && !googleIdentityReady)} onClick={driveConnected ? disconnectGoogleDrive : connectGoogleDrive}><Cloud size={17} />{driveConnected ? "Disconnect Google Drive" : googleIdentityReady ? "Connect Google Drive" : "Loading Google sign-in…"}</button>
-                  {driveConnected && <span>Only files created by this app are in scope.</span>}
+                  <button className="primary-cta" disabled={!driveClientId.trim() || backupRunning || (!driveConnected && !googleIdentityReady)} onClick={driveConnected ? disconnectGoogleDrive : connectGoogleDrive}><Cloud size={17} />{driveConnected ? "Sign out / switch account" : googleIdentityReady ? "Sign in with Google" : "Loading Google sign-in…"}</button>
+                  {driveConnected && <span>To switch accounts, sign out, then sign in with the other Google account. Only files created by this app are in scope.</span>}
                 </div>
               </div>
               <div className="backup-options-card">

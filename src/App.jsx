@@ -158,6 +158,7 @@ function App() {
   const [authMessage, setAuthMessage] = useState("");
   const [authEmail, setAuthEmail] = useState("");
   const [authPassword, setAuthPassword] = useState("");
+  const [librarySaveError, setLibrarySaveError] = useState("");
   const [libraryLoadError, setLibraryLoadError] = useState("");
   const [libraryReloadKey, setLibraryReloadKey] = useState(0);
   const [loadedLibraryUserId, setLoadedLibraryUserId] = useState(null);
@@ -195,6 +196,7 @@ function App() {
   const [editDraft, setEditDraft] = useState(initialEdit);
   const [savingEdit, setSavingEdit] = useState(false);
   const [storageReady, setStorageReady] = useState(false);
+  const [savingLibrary, setSavingLibrary] = useState(false);
   const [slideshowPlaying, setSlideshowPlaying] = useState(false);
   const [uploadMenu, setUploadMenu] = useState(false);
   const [afterDark, setAfterDark] = useState(() => localStorage.getItem("photos-theme") === "after-dark");
@@ -210,6 +212,9 @@ function App() {
   const faceScanRunningRef = useRef(false);
   const photoSyncSnapshotRef = useRef(new Map());
   const albumSyncSnapshotRef = useRef(new Map());
+  const pendingUploadIdsRef = useRef(new Set());
+  const saveQueueRef = useRef(Promise.resolve());
+  const inFlightSavesRef = useRef(0);
   const authUserRef = useRef(authUser);
   authUserRef.current = authUser;
 
@@ -343,9 +348,19 @@ function App() {
   useEffect(() => {
     if (!storageReady || !authUser || loadedLibraryUserId !== authUser.id) return undefined;
     const userId = authUser.id;
+    const hasPendingMedia = photos.some((photo) => (
+      photo.fileBlob && (!photo.storagePath || photo.mediaDirty)
+    ));
     const timer = window.setTimeout(() => {
-      saveLibrary(photos, albums, personNames, userId).then((savedPhotos) => {
+      inFlightSavesRef.current += 1;
+      setSavingLibrary(true);
+      const savePromise = saveQueueRef.current.then(() => (
+        saveLibrary(photos, albums, personNames, userId)
+      ));
+      saveQueueRef.current = savePromise.catch(() => undefined);
+      savePromise.then((savedPhotos) => {
         if (authUserRef.current?.id !== userId) return;
+        setLibrarySaveError("");
         const byId = new Map(savedPhotos.map((photo) => [String(photo.id), photo]));
         setPhotos((current) => current.map((photo) => {
           const saved = byId.get(String(photo.id));
@@ -353,12 +368,33 @@ function App() {
             ? { ...photo, storagePath: saved.storagePath, mediaDirty: false }
             : photo;
         }));
+        const completedUploads = savedPhotos.filter((photo) => (
+          photo.storagePath && pendingUploadIdsRef.current.delete(String(photo.id))
+        )).length;
+        if (completedUploads) {
+          setNotice(`${completedUploads} ${completedUploads === 1 ? "item" : "items"} saved to your cloud library`);
+        }
       }).catch((error) => {
-        setNotice(error instanceof Error ? error.message : "Could not save your photo library.");
+        const message = error instanceof Error ? error.message : "Could not save your photo library.";
+        setLibrarySaveError(message);
+        setNotice(message);
+      }).finally(() => {
+        inFlightSavesRef.current -= 1;
+        if (inFlightSavesRef.current === 0) setSavingLibrary(false);
       });
-    }, 350);
+    }, hasPendingMedia ? 0 : 350);
     return () => window.clearTimeout(timer);
   }, [photos, albums, personNames, storageReady, authUser?.id, loadedLibraryUserId]);
+
+  useEffect(() => {
+    if (!savingLibrary) return undefined;
+    const warnBeforeUnload = (event) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", warnBeforeUnload);
+    return () => window.removeEventListener("beforeunload", warnBeforeUnload);
+  }, [savingLibrary]);
 
   useEffect(() => {
     localStorage.setItem("photos-theme", afterDark ? "after-dark" : "light");
@@ -953,6 +989,7 @@ function App() {
       if (chosen.length) setNotice("Choose image or video files to upload");
       return;
     }
+    setLibrarySaveError("");
     const added = supported.map((file, index) => ({
       id: `upload-${Date.now()}-${index}`,
       src: URL.createObjectURL(file),
@@ -964,12 +1001,13 @@ function App() {
       people: [],
       type: file.type.startsWith("video/") ? "video" : "photo",
     }));
+    added.forEach((photo) => pendingUploadIdsRef.current.add(String(photo.id)));
     setPhotos((current) => [...added, ...current]);
     setView("photos");
     setActiveAlbum(null);
     setFullScreenUpload(false);
     setUploadMenu(false);
-    setNotice(`${added.length} ${added.length === 1 ? "item" : "items"} added to your library`);
+    setNotice(`Saving ${added.length} ${added.length === 1 ? "item" : "items"} to your cloud library…`);
     if (fileInput.current) fileInput.current.value = "";
   }
 
@@ -1209,7 +1247,11 @@ function App() {
               <div className="storage-copy"><strong>Supabase cloud storage</strong><span>{authUser.email}</span></div>
               <ChevronRight size={17} />
             </button>
-            <p className="storage-usage">{photos.length} items in your account library</p>
+            <p className={`storage-usage${librarySaveError ? " storage-error" : ""}`}>
+              {savingLibrary
+                ? "Saving changes to your account…"
+                : librarySaveError || `${photos.length} items in your account library`}
+            </p>
           </div>
         </aside>
         {sideOpen && <button className="sidebar-scrim" aria-label="Close menu" onClick={() => setSideOpen(false)} />}

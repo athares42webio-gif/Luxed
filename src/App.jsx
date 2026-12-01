@@ -15,6 +15,7 @@ const DRIVE_MANIFEST_NAME = "Photos Library Sync.json";
 const DRIVE_MANIFEST_MARKER = "photosLibraryManifest";
 const GOOGLE_CLIENT_ID_FROM_ENV = import.meta.env.VITE_GOOGLE_CLIENT_ID?.trim() || "";
 let googleIdentityScript;
+let driveRestoreAttempt = { clientId: "", promise: null };
 let faceEnginePromise;
 
 function loadFaceEngine() {
@@ -84,7 +85,11 @@ function requestDriveToken(clientId, prompt = "", googleOverride = null) {
       prompt,
       callback: (response) => {
         if (response.error) {
-          reject(new Error(response.error_description || `Google authorization failed: ${response.error}`));
+          reject(new Error(
+            ["interaction_required", "login_required", "consent_required", "immediate_failed"].includes(response.error)
+              ? "Google needs an interactive sign-in. Select Connect Google Drive to continue."
+              : response.error_description || `Google authorization failed: ${response.error}`,
+          ));
           return;
         }
         resolve({
@@ -104,6 +109,21 @@ function requestDriveToken(clientId, prompt = "", googleOverride = null) {
   if (googleOverride?.accounts?.oauth2) return openTokenClient(googleOverride);
   if (window.google?.accounts?.oauth2) return openTokenClient(window.google);
   return loadGoogleIdentity().then(openTokenClient);
+}
+
+function restoreDriveToken(clientId) {
+  if (driveRestoreAttempt.clientId === clientId && driveRestoreAttempt.promise) {
+    return driveRestoreAttempt.promise;
+  }
+  const promise = loadGoogleIdentity()
+    .then((google) => requestDriveToken(clientId, "none", google));
+  driveRestoreAttempt = { clientId, promise };
+  promise.catch(() => {
+    if (driveRestoreAttempt.promise === promise) {
+      driveRestoreAttempt = { clientId: "", promise: null };
+    }
+  });
+  return promise;
 }
 
 async function driveRequest(accessToken, url, options = {}) {
@@ -662,21 +682,27 @@ function App() {
   }, [driveClientId]);
 
   useEffect(() => {
-    if (view !== "backup") return undefined;
+    const clientId = driveClientId.trim();
+    if (!clientId.endsWith(".apps.googleusercontent.com")) return undefined;
     let active = true;
     setGoogleIdentityReady(Boolean(window.google?.accounts?.oauth2));
-    loadGoogleIdentity()
-      .then(() => {
-        if (active) setGoogleIdentityReady(true);
+    restoreDriveToken(clientId)
+      .then((token) => {
+        if (!active) return;
+        setGoogleIdentityReady(true);
+        driveToken.current = token;
+        setDriveConnected(true);
       })
       .catch((error) => {
         if (active) {
-          setGoogleIdentityReady(false);
-          setNotice(error instanceof Error ? error.message : "Could not load Google sign-in.");
+          setGoogleIdentityReady(Boolean(window.google?.accounts?.oauth2));
+          driveToken.current = null;
+          setDriveConnected(false);
+          setNotice(error instanceof Error ? error.message : "Could not restore Google Drive access.");
         }
       });
     return () => { active = false; };
-  }, [view, driveClientId]);
+  }, [driveClientId]);
 
   const visiblePhotos = useMemo(() => {
     let list = [...photos];
@@ -1868,7 +1894,7 @@ function App() {
               <div className="feature-intro"><span className="feature-icon"><Cloud size={22} /></span><div><h2>Back up & sync your library</h2><p>Keep uploaded photos and library details available on your laptop and phone with Google Drive.</p></div></div>
               <div className={driveConnected ? "backup-connected-notice" : "backup-demo-notice"}>
                 {driveConnected ? <Check size={19} /> : <Info size={19} />}
-                <div><strong>{driveConnected ? "Google Drive connected" : "Google Drive needs app setup"}</strong><p>{driveConnected ? "Connected for this browser session. For your security, the Google access token is kept in memory and isn’t saved." : "Create a Google OAuth Web client ID, enable the Google Drive API, and add this site’s origin to the authorized JavaScript origins. Then enter the client ID below."}</p></div>
+                <div><strong>{driveConnected ? "Google Drive connected" : "Google Drive needs app setup"}</strong><p>{driveConnected ? "A fresh access token is requested automatically when the app loads; it stays in memory only. If Google requires an interactive sign-in, select Connect Google Drive." : "Create a Google OAuth Web client ID, enable the Google Drive API, and add this site’s origin to the authorized JavaScript origins. Then enter the client ID below."}</p></div>
                 <span>{driveConnected ? "CONNECTED" : "SETUP"}</span>
               </div>
               <div className="backup-provider-card">

@@ -436,6 +436,8 @@ button:focus-visible, input:focus-visible { outline: 2px solid #78a5ff; outline-
 .auth-divider { display: flex; align-items: center; gap: 12px; margin: 20px 0; color: #9299a2; font-size: 11px; }
 .auth-divider:before,.auth-divider:after { content: ""; height: 1px; flex: 1; background: #e9edf1; }
 .auth-form { display: flex; flex-direction: column; gap: 9px; }
+.auth-form fieldset { display: contents; border: 0; margin: 0; padding: 0; }
+.auth-form fieldset:disabled { opacity: .6; }
 .auth-form label { margin-top: 5px; color: #454c55; font-size: 12px; font-weight: 600; }
 .auth-form input { width: 100%; height: 43px; padding: 0 12px; border: 1px solid #dfe4ea; border-radius: 8px; outline: 0; background: #fff; color: #252a30; font-size: 13px; }
 .auth-form input:focus { border-color: #7da2e8; box-shadow: 0 0 0 3px #3569d41a; }
@@ -453,6 +455,7 @@ button:focus-visible, input:focus-visible { outline: 2px solid #78a5ff; outline-
 .auth-setup-help strong { font-size: 12px; }
 .auth-setup-help ol { padding-left: 19px; margin: 8px 0 0; }
 .auth-setup-help code { padding: 2px 4px; border-radius: 4px; background: #e7edf6; color: #334866; }
+.auth-setup-help p { margin: 8px 0 0; color: #7a828d; }
 .auth-recovery-actions { display: flex; gap: 10px; margin-top: 20px; }
 .auth-recovery-actions .outline-button { height: 39px; }
 .theme-after-dark.auth-page { background: radial-gradient(ellipse at 20% 20%, #392e3c 0, transparent 40%), #19171b; }

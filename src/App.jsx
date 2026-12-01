@@ -1059,28 +1059,6 @@ function App() {
     return <main className="auth-page"><div className="auth-card" role="status">Checking your sign-in…</div></main>;
   }
 
-  if (!isSupabaseConfigured) {
-    return (
-      <main className="auth-page">
-        <section className="auth-card">
-          <div className="auth-brand"><span className="brand-mark"><span /><span /><span /><span /></span><span>Photos</span></div>
-          <h1>Set up private photo storage</h1>
-          <p>Supabase Auth and Storage must be configured before anyone can sign in or access a library.</p>
-          <div className="auth-setup-help">
-            <strong>Required setup</strong>
-            <ol>
-              <li>Copy <code>.env.example</code> to <code>.env.local</code>.</li>
-              <li>Set your Supabase project URL and public anon key.</li>
-              <li>Run the SQL migration in <code>supabase/migrations</code>.</li>
-              <li>Enable Google sign-in in Supabase if you want that option.</li>
-            </ol>
-          </div>
-          <p className="auth-security-note">Never put a Supabase service-role key in this frontend.</p>
-        </section>
-      </main>
-    );
-  }
-
   if (!authUser) {
     return (
       <main className="auth-page">
@@ -1088,25 +1066,36 @@ function App() {
           <div className="auth-brand"><span className="brand-mark"><span /><span /><span /><span /></span><span>Photos</span></div>
           <h1>{authMode === "sign-up" ? "Create your account" : "Your moments, together"}</h1>
           <p>Sign in to open your private photo library.</p>
-          <button className="auth-google-button" type="button" onClick={signInWithGoogle} disabled={authBusy}>
+          {!isSupabaseConfigured && <div className="auth-setup-help">
+            <strong>Sign-in setup is required</strong>
+            <ol>
+              <li>Copy <code>.env.example</code> to <code>.env.local</code> and set your Supabase URL and public anon key.</li>
+              <li>Run the migration in <code>supabase/migrations</code>.</li>
+              <li>Configure Google provider and redirect URLs in Supabase to enable Google sign-in.</li>
+            </ol>
+            <p>Never use a service-role key in this frontend.</p>
+          </div>}
+          <button className="auth-google-button" type="button" onClick={signInWithGoogle} disabled={authBusy || !isSupabaseConfigured}>
             <span className="google-g" aria-hidden="true">G</span>
             Continue with Google
           </button>
           <div className="auth-divider"><span>or continue with email</span></div>
           <form className="auth-form" onSubmit={submitEmailAuth}>
+            <fieldset disabled={!isSupabaseConfigured || authBusy}>
             <label htmlFor="auth-email">Email</label>
             <div className="auth-input-wrap"><Mail size={17} /><input id="auth-email" type="email" autoComplete="email" required value={authEmail} onChange={(event) => setAuthEmail(event.target.value)} placeholder="you@example.com" /></div>
             <label htmlFor="auth-password">Password</label>
             <input id="auth-password" type="password" autoComplete={authMode === "sign-up" ? "new-password" : "current-password"} minLength={6} required value={authPassword} onChange={(event) => setAuthPassword(event.target.value)} placeholder="At least 6 characters" />
+            </fieldset>
             {authError && <p className="auth-error" role="alert">{authError}</p>}
             {authMessage && <p className="auth-message" role="status">{authMessage}</p>}
-            <button className="primary-cta auth-submit" type="submit" disabled={authBusy}>
+            <button className="primary-cta auth-submit" type="submit" disabled={authBusy || !isSupabaseConfigured}>
               {authBusy ? "Please wait…" : authMode === "sign-up" ? "Create account" : "Sign in"}
             </button>
           </form>
           <p className="auth-switch">
             {authMode === "sign-up" ? "Already have an account?" : "New to Photos?"}
-            <button type="button" onClick={() => { setAuthMode(authMode === "sign-up" ? "sign-in" : "sign-up"); setAuthError(""); setAuthMessage(""); }}>
+            <button type="button" disabled={!isSupabaseConfigured} onClick={() => { setAuthMode(authMode === "sign-up" ? "sign-in" : "sign-up"); setAuthError(""); setAuthMessage(""); }}>
               {authMode === "sign-up" ? "Sign in" : "Create account"}
             </button>
           </p>

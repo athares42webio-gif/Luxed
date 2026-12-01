@@ -13,6 +13,7 @@ const DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.file";
 const DRIVE_FOLDER_NAME = "Photos Library Backup";
 const DRIVE_MANIFEST_NAME = "Photos Library Sync.json";
 const DRIVE_MANIFEST_MARKER = "photosLibraryManifest";
+const GOOGLE_CLIENT_ID_FROM_ENV = import.meta.env.VITE_GOOGLE_CLIENT_ID?.trim() || "";
 let googleIdentityScript;
 let faceEnginePromise;
 
@@ -544,7 +545,9 @@ function App() {
   });
   const [backupRunning, setBackupRunning] = useState(false);
   const [backupProgress, setBackupProgress] = useState({ completed: 0, total: 0 });
-  const [driveClientId, setDriveClientId] = useState(() => localStorage.getItem("photos-drive-client-id") || "");
+  const [driveClientId, setDriveClientId] = useState(() =>
+    localStorage.getItem("photos-drive-client-id") || GOOGLE_CLIENT_ID_FROM_ENV,
+  );
   const [driveConnected, setDriveConnected] = useState(false);
   const [driveFolderId, setDriveFolderId] = useState(() => localStorage.getItem("photos-drive-folder-id") || "");
   const [googleIdentityReady, setGoogleIdentityReady] = useState(Boolean(window.google?.accounts?.oauth2));
@@ -1055,7 +1058,10 @@ function App() {
       setBackupSettings((current) => ({ ...current, enabled: true }));
       setNotice("Google Drive connected for this browser session.");
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : "Could not connect Google Drive.");
+      const message = error instanceof Error ? error.message : "Could not connect Google Drive.";
+      setNotice(message.toLowerCase().includes("origin")
+        ? `Google rejected this site origin. Add ${window.location.origin} exactly as an Authorized JavaScript origin in the OAuth Web client.`
+        : message);
     }
   }
 
@@ -1874,7 +1880,7 @@ function App() {
                 <label htmlFor="drive-client-id">Google OAuth client ID</label>
                 <input id="drive-client-id" value={driveClientId} onChange={(event) => setDriveClientId(event.target.value)} placeholder="000000000000-abc123.apps.googleusercontent.com" autoComplete="off" spellCheck="false" />
                 <small>Client IDs are public identifiers, not passwords. Only use a Web application client you created in your Google Cloud project.</small>
-                <div className="drive-setup-help"><strong>Setup checklist</strong><ol><li>Deploy this project to Vercel and open its HTTPS site.</li><li>Enable the Google Drive API in Google Cloud Console.</li><li>Create an OAuth client ID for a Web application.</li><li>Add <code>{window.location.origin}</code> as an authorized JavaScript origin.</li><li>If the consent screen is in testing, add your Google account as a test user.</li></ol><a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noreferrer">Open Google Cloud credentials <ChevronRight size={14} /></a></div>
+                <div className="drive-setup-help"><strong>Setup checklist</strong><ol><li>Deploy this project to Vercel and open its HTTPS site.</li><li>Enable the Google Drive API in Google Cloud Console.</li><li>Create an OAuth client ID for a Web application.</li><li>Add <code>{window.location.origin}</code> exactly as an authorized JavaScript origin. Do not add a path or trailing slash.</li><li>If the consent screen is in testing, add your Google account as a test user.</li></ol><a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noreferrer">Open Google Cloud credentials <ChevronRight size={14} /></a></div>
                 <div className="drive-connect-actions">
                   <button className="primary-cta" disabled={!driveClientId.trim() || backupRunning || (!driveConnected && !googleIdentityReady)} onClick={driveConnected ? disconnectGoogleDrive : connectGoogleDrive}><Cloud size={17} />{driveConnected ? "Disconnect Google Drive" : googleIdentityReady ? "Connect Google Drive" : "Loading Google sign-in…"}</button>
                   {driveConnected && <span>Only files created by this app are in scope.</span>}

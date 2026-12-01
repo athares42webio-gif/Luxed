@@ -1,157 +1,119 @@
-const DATABASE_NAME = "photos-library";
-const DATABASE_VERSION = 1;
-const LIBRARY_KEY = "library";
+import { supabase } from "./supabase.js";
 
-function libraryKey(ownerId) {
-  return ownerId === "local" ? LIBRARY_KEY : `${LIBRARY_KEY}:${ownerId}`;
+const STORAGE_BUCKET = "user-photos";
+const LIBRARY_TABLE = "photo_libraries";
+
+function requireSupabase() {
+  if (!supabase) {
+    throw new Error("Cloud storage is not configured. Add the Supabase URL and public anon key to the environment.");
+  }
+  return supabase;
 }
 
-function comparableRecord(record, fieldsToIgnore) {
-  const copy = { ...record };
-  fieldsToIgnore.forEach((field) => delete copy[field]);
-  return JSON.stringify(copy);
+function safeFileName(fileName) {
+  return (fileName || "photo").replace(/[^\w.-]/g, "_").slice(0, 180);
 }
 
-function openDatabase() {
-  return new Promise((resolve, reject) => {
-    if (!("indexedDB" in window)) {
-      reject(new Error("This browser does not support local photo storage."));
-      return;
-    }
-
-    const request = window.indexedDB.open(DATABASE_NAME, DATABASE_VERSION);
-    request.onupgradeneeded = () => {
-      if (!request.result.objectStoreNames.contains("library")) {
-        request.result.createObjectStore("library", { keyPath: "id" });
-      }
-    };
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error || new Error("Could not open local photo storage."));
+async function uploadMedia(client, userId, photo) {
+  if (!photo.fileBlob || (!photo.mediaDirty && photo.storagePath)) return photo;
+  const path = `${userId}/${encodeURIComponent(String(photo.id))}/${safeFileName(photo.fileName || photo.title)}`;
+  const { error } = await client.storage.from(STORAGE_BUCKET).upload(path, photo.fileBlob, {
+    contentType: photo.fileBlob.type || "application/octet-stream",
+    upsert: true,
   });
+  if (error) throw new Error(`Could not upload “${photo.title || "photo"}”: ${error.message}`);
+  return { ...photo, storagePath: path, mediaDirty: false };
 }
 
-export async function loadLibrary(ownerId = "local") {
-  const database = await openDatabase();
-  try {
-    const record = await new Promise((resolve, reject) => {
-      const request = database.transaction("library", "readonly").objectStore("library").get(libraryKey(ownerId));
-      request.onsuccess = () => resolve(request.result || null);
-      request.onerror = () => reject(request.error || new Error("Could not read the saved photo library."));
-    });
+function serializePhoto(photo) {
+  const {
+    src, fileBlob, mediaDirty, driveFileId, ...metadata
+  } = photo;
+  return metadata;
+}
 
-    if (!record) return null;
+async function restoreMedia(client, photo) {
+  if (!photo.storagePath) return photo;
+  const { data, error } = await client.storage.from(STORAGE_BUCKET).download(photo.storagePath);
+  if (error) throw new Error(`Could not download “${photo.title || "photo"}”: ${error.message}`);
+  return {
+    ...photo,
+    fileBlob: data,
+    mediaDirty: false,
+    src: URL.createObjectURL(data),
+  };
+}
+
+export async function loadLibrary(userId) {
+  if (!userId) throw new Error("Sign in before loading your cloud library.");
+  const client = requireSupabase();
+  const { data, error } = await client
+    .from(LIBRARY_TABLE)
+    .select("photos, albums, person_names")
+    .eq("user_id", userId)
+    .maybeSingle();
+
+  if (error) throw new Error(`Could not load your cloud library: ${error.message}`);
+  if (!data) return null;
+
+  const photos = await Promise.all((data.photos || []).map((photo) => restoreMedia(client, photo)));
+  const photosById = new Map(photos.map((photo) => [String(photo.id), photo]));
+  return {
+    photos,
+    albums: (data.albums || []).map((album) => ({
+      ...album,
+      cover: album.coverPhotoId
+        ? photosById.get(String(album.coverPhotoId))?.src || album.cover || ""
+        : album.cover,
+    })),
+    personNames: data.person_names || {},
+  };
+}
+
+export async function saveLibrary(photos, albums, personNames, userId) {
+  if (!userId) throw new Error("Sign in before saving your cloud library.");
+  const client = requireSupabase();
+  const { data: previousLibrary, error: previousError } = await client
+    .from(LIBRARY_TABLE)
+    .select("photos")
+    .eq("user_id", userId)
+    .maybeSingle();
+  if (previousError) throw new Error(`Could not check your existing cloud library: ${previousError.message}`);
+
+  const uploadedPhotos = await Promise.all(photos.map((photo) => uploadMedia(client, userId, photo)));
+  const savedAlbums = albums.map((album) => {
+    const coverPhoto = uploadedPhotos.find((photo) => (
+      String(photo.id) === String(album.coverPhotoId) || photo.src === album.cover
+    ));
+    const coverPhotoId = album.coverPhotoId || (coverPhoto?.storagePath ? coverPhoto.id : null);
     return {
-      albums: (record.albums || []).map((album) => ({
-        ...album,
-        syncUpdatedAt: album.syncUpdatedAt || record.savedAt || Date.now(),
-      })),
-      photos: record.photos.map((photo) => ({
-        ...photo,
-        syncUpdatedAt: photo.syncUpdatedAt || record.savedAt || Date.now(),
-        src: photo.fileBlob ? URL.createObjectURL(photo.fileBlob) : photo.src,
-      })),
+      ...album,
+      ...(coverPhotoId ? { coverPhotoId } : {}),
+      cover: coverPhotoId || album.cover?.startsWith("blob:") ? null : album.cover,
     };
-  } finally {
-    database.close();
+  });
+  const { error } = await client
+    .from(LIBRARY_TABLE)
+    .upsert({
+      user_id: userId,
+      photos: uploadedPhotos.map(serializePhoto),
+      albums: savedAlbums,
+      person_names: personNames,
+      updated_at: new Date().toISOString(),
+    }, { onConflict: "user_id" });
+
+  if (error) throw new Error(`Could not save your cloud library: ${error.message}`);
+
+  const activePaths = new Set(uploadedPhotos.map((photo) => photo.storagePath).filter(Boolean));
+  const orphanedPaths = (previousLibrary?.photos || [])
+    .map((photo) => photo.storagePath)
+    .filter((path) => path && !activePaths.has(path));
+  if (orphanedPaths.length) {
+    const { error: cleanupError } = await client.storage.from(STORAGE_BUCKET).remove(orphanedPaths);
+    if (cleanupError) {
+      throw new Error(`Your library was saved, but removed media could not be cleaned up: ${cleanupError.message}`);
+    }
   }
-}
 
-export async function claimLegacyLibrary(ownerId) {
-  if (ownerId === "local") return false;
-  const database = await openDatabase();
-  try {
-    return await new Promise((resolve, reject) => {
-      const transaction = database.transaction("library", "readwrite");
-      const store = transaction.objectStore("library");
-      const legacyRequest = store.get(LIBRARY_KEY);
-      const ownerKey = libraryKey(ownerId);
-      const ownerRequest = store.get(ownerKey);
-      let legacyRecord = null;
-      let ownerExists = false;
-      let moved = false;
-      let readsCompleted = 0;
-      const finishReads = () => {
-        readsCompleted += 1;
-        if (readsCompleted !== 2) return;
-        if (!ownerExists && legacyRecord) {
-          store.put({ ...legacyRecord, id: ownerKey });
-          store.delete(LIBRARY_KEY);
-          moved = true;
-        }
-      };
-
-      legacyRequest.onsuccess = () => {
-        legacyRecord = legacyRequest.result || null;
-        finishReads();
-      };
-      ownerRequest.onsuccess = () => {
-        ownerExists = Boolean(ownerRequest.result);
-        finishReads();
-      };
-      legacyRequest.onerror = () => reject(legacyRequest.error || new Error("Could not read the existing local photo library."));
-      ownerRequest.onerror = () => reject(ownerRequest.error || new Error("Could not read the signed-in account library."));
-      transaction.oncomplete = () => resolve(moved);
-      transaction.onerror = () => reject(transaction.error || new Error("Could not assign the local library to this Google account."));
-      transaction.onabort = () => reject(transaction.error || new Error("Assigning the local library was interrupted."));
-    });
-  } finally {
-    database.close();
-  }
-}
-
-export async function saveLibrary(photos, albums, ownerId = "local") {
-  const database = await openDatabase();
-  try {
-    await new Promise((resolve, reject) => {
-      const transaction = database.transaction("library", "readwrite");
-      const store = transaction.objectStore("library");
-      const key = libraryKey(ownerId);
-      const request = store.get(key);
-      request.onsuccess = () => {
-        const previous = request.result;
-        const previousPhotos = new Map((previous?.photos || []).map((photo) => [String(photo.id), photo]));
-        const previousAlbums = new Map((previous?.albums || []).map((album) => [String(album.id), album]));
-        const now = Date.now();
-        const savedPhotos = photos.map((photo) => {
-          const previousPhoto = previousPhotos.get(String(photo.id));
-          const unchanged = previousPhoto
-            && comparableRecord(previousPhoto, ["src", "fileBlob", "faces", "faceAnalyzedAt", "syncUpdatedAt", "driveFileId"])
-              === comparableRecord(photo, ["src", "fileBlob", "faces", "faceAnalyzedAt", "syncUpdatedAt", "driveFileId"]);
-          return {
-            ...photo,
-            src: photo.fileBlob || photo.src.startsWith("blob:") ? null : photo.src,
-            fileBlob: photo.fileBlob || null,
-            syncUpdatedAt: unchanged
-              ? previousPhoto.syncUpdatedAt || photo.syncUpdatedAt || now
-              : now,
-          };
-        });
-        const savedAlbums = albums.map((album) => {
-          const previousAlbum = previousAlbums.get(String(album.id));
-          const unchanged = previousAlbum
-            && comparableRecord(previousAlbum, ["syncUpdatedAt", "cover"])
-              === comparableRecord(album, ["syncUpdatedAt", "cover"]);
-          return {
-            ...album,
-            syncUpdatedAt: unchanged
-              ? previousAlbum.syncUpdatedAt || album.syncUpdatedAt || now
-              : now,
-          };
-        });
-
-        store.put({
-          id: key,
-          photos: savedPhotos,
-          albums: savedAlbums,
-          savedAt: now,
-        });
-      };
-      request.onerror = () => reject(request.error || new Error("Could not read the previous photo library before saving."));
-      transaction.oncomplete = () => resolve();
-      transaction.onerror = () => reject(transaction.error || new Error("Could not save your photo library."));
-      transaction.onabort = () => reject(transaction.error || new Error("Saving your photo library was interrupted."));
-    });
-  } finally {
-    database.close();
-  }
+  return uploadedPhotos;
 }

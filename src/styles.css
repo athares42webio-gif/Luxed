@@ -490,6 +490,18 @@ button:focus-visible, input:focus-visible { outline: 2px solid #78a5ff; outline-
   .provider-connected { background: #e5f4e9; color: #347347; }
   .backup-progress { height: 5px; overflow: hidden; margin-top: 13px; border-radius: 5px; background: #e9edf3; }
   .backup-progress > span { display: block; height: 100%; border-radius: inherit; background: #3569d4; transition: width .2s ease; }
+  .supabase-auth-card form { display: flex; flex-direction: column; gap: 8px; }
+  .supabase-auth-tabs { display: flex; gap: 6px; margin-bottom: 5px; }
+  .supabase-auth-tabs button { padding: 8px 11px; border: 1px solid #e0e5ec; border-radius: 7px; background: #fff; color: #64707e; font: inherit; font-size: 11px; cursor: pointer; }
+  .supabase-auth-tabs .supabase-auth-active { border-color: #3569d4; background: #edf3ff; color: #2e5daf; }
+  .supabase-auth-card form > label { margin-top: 5px; color: #414852; font-size: 11px; font-weight: 600; }
+  .supabase-auth-card form > input { width: 100%; height: 39px; padding: 0 11px; border: 1px solid #dce2e9; border-radius: 7px; background: #fff; color: #333a44; font: inherit; font-size: 12px; }
+  .supabase-account-row { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
+  .supabase-account-row > div { display: flex; flex-direction: column; gap: 5px; }
+  .supabase-account-row strong { color: #323840; font-size: 12px; }
+  .supabase-account-row small { color: #828a94; font-size: 10px; }
+  .supabase-sync-row { flex-wrap: wrap; margin-top: 12px; }
+  .supabase-sync-row .backup-progress { flex-basis: 100%; }
   .theme-after-dark .backup-connected-notice { background: #26382c; border-color: #3e684b; color: #d5efdc; }
   .theme-after-dark .backup-connected-notice > svg { color: #8bd19e; }
   .theme-after-dark .backup-connected-notice p { color: #b7d6c0; }
@@ -505,6 +517,12 @@ button:focus-visible, input:focus-visible { outline: 2px solid #78a5ff; outline-
   .theme-after-dark .drive-setup-help ol { color: #c1b6be; }
   .theme-after-dark .drive-setup-help code { background: #423843; color: #f1e7ed; }
   .theme-after-dark .drive-setup-help a { color: #efb8ca; }
+  .theme-after-dark .supabase-auth-tabs button { border-color: #514751; background: #29252b; color: #c1b6be; }
+  .theme-after-dark .supabase-auth-tabs .supabase-auth-active { border-color: #c987a0; background: #42323b; color: #f2c5d5; }
+  .theme-after-dark .supabase-auth-card form > label,
+  .theme-after-dark .supabase-account-row strong { color: #e6dce2; }
+  .theme-after-dark .supabase-auth-card form > input { border-color: #514751; background: #29252b; color: #eee8eb; }
+  .theme-after-dark .supabase-account-row small { color: #b3a7af; }
   .theme-after-dark .provider-connected { background: #2d4835; color: #c6e8cf; }
   .theme-after-dark .backup-progress { background: #39333b; }
   .theme-after-dark .backup-progress > span { background: #d99db5; }

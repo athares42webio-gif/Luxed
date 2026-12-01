@@ -7,6 +7,7 @@ import {
   ZoomIn, ZoomOut, Moon, Sun, RotateCw, FlipHorizontal, Play, Pause,
 } from "lucide-react";
 import { loadLibrary, saveLibrary } from "./storage.js";
+import { isSupabaseConfigured, SUPABASE_MEDIA_BUCKET, supabase } from "./supabase.js";
 
 const image = (id, width = 900) => `https://images.unsplash.com/${id}?auto=format&fit=crop&w=${width}&q=85`;
 const DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.file";
@@ -218,6 +219,17 @@ function isCloudPhoto(photo) {
 function toCloudPhoto(photo) {
   const {
     src, fileBlob, faces, faceAnalyzedAt, ...metadata
+  } = photo;
+  return metadata;
+}
+
+function isSupabasePhoto(photo) {
+  return Boolean(photo.fileBlob || photo.supabasePath);
+}
+
+function toSupabasePhoto(photo) {
+  const {
+    src, fileBlob, faces, faceAnalyzedAt, driveFileId, ...metadata
   } = photo;
   return metadata;
 }
@@ -539,6 +551,15 @@ function App() {
   const [driveClientId, setDriveClientId] = useState(() => localStorage.getItem("photos-drive-client-id") || "");
   const [driveConnected, setDriveConnected] = useState(false);
   const [driveFolderId, setDriveFolderId] = useState(() => localStorage.getItem("photos-drive-folder-id") || "");
+  const [supabaseSession, setSupabaseSession] = useState(null);
+  const [supabaseAuthReady, setSupabaseAuthReady] = useState(false);
+  const [supabaseAuthMode, setSupabaseAuthMode] = useState("signin");
+  const [supabaseEmail, setSupabaseEmail] = useState("");
+  const [supabasePassword, setSupabasePassword] = useState("");
+  const [supabaseAuthBusy, setSupabaseAuthBusy] = useState(false);
+  const [supabaseSyncRunning, setSupabaseSyncRunning] = useState(false);
+  const [supabaseSyncProgress, setSupabaseSyncProgress] = useState({ completed: 0, total: 0 });
+  const [supabaseLastSyncAt, setSupabaseLastSyncAt] = useState(null);
   const [uploadMenu, setUploadMenu] = useState(false);
   const [afterDark, setAfterDark] = useState(() => localStorage.getItem("photos-theme") === "after-dark");
   const [sortMenuOpen, setSortMenuOpen] = useState(false);
@@ -551,6 +572,7 @@ function App() {
   const searchInput = useRef(null);
   const dragDepth = useRef(0);
   const driveToken = useRef(null);
+  const supabaseSyncRunningRef = useRef(false);
   const backupRunningRef = useRef(false);
   const autoBackupAttemptRef = useRef("");
   const faceScanRunningRef = useRef(false);
@@ -630,6 +652,31 @@ function App() {
     }, 350);
     return () => window.clearTimeout(timer);
   }, [photos, albums, storageReady]);
+
+  useEffect(() => {
+    if (!isSupabaseConfigured || !supabase) {
+      setSupabaseAuthReady(true);
+      return undefined;
+    }
+
+    let active = true;
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (active) setSupabaseSession(session);
+    });
+    supabase.auth.getSession().then(({ data, error }) => {
+      if (error) throw error;
+      if (active) setSupabaseSession(data.session);
+    }).catch((error) => {
+      if (active) setNotice(error instanceof Error ? error.message : "Could not restore your Supabase session.");
+    }).finally(() => {
+      if (active) setSupabaseAuthReady(true);
+    });
+
+    return () => {
+      active = false;
+      subscription.unsubscribe();
+    };
+  }, []);
 
   useEffect(() => {
     localStorage.setItem("photos-theme", afterDark ? "after-dark" : "light");
@@ -1016,6 +1063,241 @@ function App() {
     setSelectedPersonIds([]);
     setActivePersonId(null);
     setNotice("Local face data removed.");
+  }
+
+  async function submitSupabaseAuth(mode) {
+    if (!supabase) {
+      setNotice("Supabase is not configured for this build.");
+      return;
+    }
+    const email = supabaseEmail.trim();
+    if (!email || !supabasePassword) {
+      setNotice("Enter your email and password.");
+      return;
+    }
+
+    setSupabaseAuthBusy(true);
+    try {
+      const result = mode === "signup"
+        ? await supabase.auth.signUp({
+          email,
+          password: supabasePassword,
+          options: { emailRedirectTo: window.location.origin },
+        })
+        : await supabase.auth.signInWithPassword({ email, password: supabasePassword });
+      if (result.error) throw result.error;
+      setSupabasePassword("");
+      setNotice(mode === "signup" && !result.data.session
+        ? "Account created. Check your email to confirm it, then sign in."
+        : "Signed in to Supabase. Use Sync now to sync this library.");
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Could not authenticate with Supabase.");
+    } finally {
+      setSupabaseAuthBusy(false);
+    }
+  }
+
+  async function signOutSupabase() {
+    if (!supabase) return;
+    setSupabaseAuthBusy(true);
+    try {
+      const { error } = await supabase.auth.signOut();
+      if (error) throw error;
+      setSupabaseSession(null);
+      setNotice("Signed out. Your local library remains on this device.");
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Could not sign out of Supabase.");
+    } finally {
+      setSupabaseAuthBusy(false);
+    }
+  }
+
+  async function syncSupabaseLibrary() {
+    if (!supabase) {
+      setNotice("Supabase is not configured for this build.");
+      return;
+    }
+    const userId = supabaseSession?.user?.id;
+    if (!userId) {
+      setNotice("Sign in to Supabase before syncing.");
+      return;
+    }
+    if (supabaseSyncRunningRef.current) return;
+
+    supabaseSyncRunningRef.current = true;
+    setSupabaseSyncRunning(true);
+    setSupabaseSyncProgress({ completed: 0, total: 0 });
+    try {
+      const pageSize = 500;
+      const remoteRows = [];
+      for (let offset = 0; ; offset += pageSize) {
+        const { data, error } = await supabase
+          .from("photo_library_items")
+          .select("item_type,item_id,metadata,updated_at")
+          .eq("user_id", userId)
+          .order("item_type")
+          .order("item_id")
+          .range(offset, offset + pageSize - 1);
+        if (error) throw error;
+        remoteRows.push(...data);
+        if (data.length < pageSize) break;
+      }
+
+      const remotePhotos = new Map();
+      const remoteAlbums = new Map();
+      remoteRows.forEach((row) => {
+        if (!row.metadata || typeof row.metadata !== "object") return;
+        const item = {
+          ...row.metadata,
+          syncUpdatedAt: Number(row.metadata.syncUpdatedAt || Date.parse(row.updated_at) || 0),
+        };
+        if (row.item_type === "photo") remotePhotos.set(String(row.item_id), item);
+        if (row.item_type === "album") remoteAlbums.set(String(row.item_id), item);
+      });
+
+      const localPhotos = new Map(photos.filter(isSupabasePhoto).map((photo) => [String(photo.id), photo]));
+      const photoIds = new Set([...localPhotos.keys(), ...remotePhotos.keys()]);
+      const localAlbums = new Map(albums.filter((album) => !album.smart).map((album) => [String(album.id), album]));
+      const albumIds = new Set([...localAlbums.keys(), ...remoteAlbums.keys()]);
+      const total = photoIds.size + albumIds.size;
+      setSupabaseSyncProgress({ completed: 0, total });
+
+      const resolvedPhotos = [];
+      let completed = 0;
+      for (const id of photoIds) {
+        const local = localPhotos.get(id);
+        const remote = remotePhotos.get(id);
+        const localTimestamp = Number(local?.syncUpdatedAt || 0);
+        const remoteTimestamp = Number(remote?.syncUpdatedAt || 0);
+        const localIsNewer = Boolean(local && (!remote || localTimestamp >= remoteTimestamp));
+        const photo = { ...(localIsNewer ? local : remote) };
+        const remotePath = typeof remote?.supabasePath === "string" ? remote.supabasePath : "";
+        let storagePath = typeof local?.supabasePath === "string" && local.supabasePath
+          ? local.supabasePath
+          : remotePath;
+        let fileBlob = local?.fileBlob || null;
+
+        if (localIsNewer && local?.fileBlob) {
+          storagePath = storagePath || `${userId}/${encodeURIComponent(id)}`;
+          const { error } = await supabase.storage
+            .from(SUPABASE_MEDIA_BUCKET)
+            .upload(storagePath, local.fileBlob, {
+              upsert: true,
+              contentType: local.fileBlob.type || "application/octet-stream",
+              cacheControl: "3600",
+            });
+          if (error) throw error;
+          fileBlob = local.fileBlob;
+        } else if (storagePath) {
+          if (!storagePath.startsWith(`${userId}/`)) {
+            throw new Error("A cloud photo points outside your private account storage.");
+          }
+          if (!local?.fileBlob || local.supabasePath !== storagePath) {
+            const { data, error } = await supabase.storage.from(SUPABASE_MEDIA_BUCKET).download(storagePath);
+            if (error) throw error;
+            fileBlob = data;
+          }
+        } else if (local?.fileBlob) {
+          storagePath = `${userId}/${encodeURIComponent(id)}`;
+          const { error } = await supabase.storage
+            .from(SUPABASE_MEDIA_BUCKET)
+            .upload(storagePath, local.fileBlob, {
+              upsert: true,
+              contentType: local.fileBlob.type || "application/octet-stream",
+              cacheControl: "3600",
+            });
+          if (error) throw error;
+          fileBlob = local.fileBlob;
+        } else {
+          throw new Error(`“${photo.title || "A library item"}” has no local media or Supabase Storage path.`);
+        }
+
+        if (!fileBlob) throw new Error(`Could not load media for “${photo.title || "A library item"}”.`);
+        photo.supabasePath = storagePath;
+        photo.syncUpdatedAt = Number(photo.syncUpdatedAt || localTimestamp || remoteTimestamp || Date.now());
+        photo.fileBlob = fileBlob;
+        photo.src = local?.fileBlob && fileBlob === local.fileBlob
+          ? local.src
+          : URL.createObjectURL(fileBlob);
+        if (local?.faces?.length && !photo.faces) {
+          photo.faces = local.faces;
+          photo.faceAnalyzedAt = local.faceAnalyzedAt;
+        }
+        if (local?.driveFileId && !photo.driveFileId) photo.driveFileId = local.driveFileId;
+        resolvedPhotos.push(photo);
+        completed += 1;
+        setSupabaseSyncProgress({ completed, total });
+      }
+
+      const mergedAlbums = [];
+      for (const id of albumIds) {
+        const local = localAlbums.get(id);
+        const remote = remoteAlbums.get(id);
+        const localTimestamp = Number(local?.syncUpdatedAt || 0);
+        const remoteTimestamp = Number(remote?.syncUpdatedAt || 0);
+        const album = { ...(local && (!remote || localTimestamp >= remoteTimestamp) ? local : remote) };
+        album.syncUpdatedAt = Number(album.syncUpdatedAt || localTimestamp || remoteTimestamp || Date.now());
+        mergedAlbums.push(album);
+        completed += 1;
+        setSupabaseSyncProgress({ completed, total });
+      }
+
+      const resolvedById = new Map(resolvedPhotos.map((photo) => [String(photo.id), photo]));
+      const albumsWithCovers = mergedAlbums.map((album) => ({
+        ...album,
+        cover: album.coverPhotoId
+          ? resolvedById.get(String(album.coverPhotoId))?.src || album.cover || ""
+          : album.cover,
+      }));
+      const rows = [
+        ...resolvedPhotos.map((photo) => ({
+          user_id: userId,
+          item_type: "photo",
+          item_id: String(photo.id),
+          metadata: toSupabasePhoto(photo),
+          updated_at: new Date().toISOString(),
+        })),
+        ...albumsWithCovers.map((album) => ({
+          user_id: userId,
+          item_type: "album",
+          item_id: String(album.id),
+          metadata: toCloudAlbum(album, resolvedPhotos),
+          updated_at: new Date().toISOString(),
+        })),
+      ];
+
+      for (let offset = 0; offset < rows.length; offset += 100) {
+        const { error } = await supabase
+          .from("photo_library_items")
+          .upsert(rows.slice(offset, offset + 100), { onConflict: "user_id,item_type,item_id" });
+        if (error) throw error;
+      }
+
+      photoSyncSnapshotRef.current = new Map(resolvedPhotos.map((photo) => [
+        String(photo.id),
+        { signature: photoSyncSignature(photo), syncUpdatedAt: photo.syncUpdatedAt },
+      ]));
+      albumSyncSnapshotRef.current = new Map(albumsWithCovers.map((album) => [
+        String(album.id),
+        { signature: albumSyncSignature(album), syncUpdatedAt: album.syncUpdatedAt },
+      ]));
+      setPhotos((current) => [
+        ...current.filter((photo) => !isSupabasePhoto(photo)),
+        ...resolvedPhotos,
+      ]);
+      setAlbums((current) => [
+        ...current.filter((album) => album.smart),
+        ...albumsWithCovers,
+      ]);
+      const lastSyncAt = new Date().toISOString();
+      setSupabaseLastSyncAt(lastSyncAt);
+      setNotice(`${resolvedPhotos.length} ${resolvedPhotos.length === 1 ? "item" : "items"} synced with Supabase. Media is private to this account.`);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Supabase library sync failed.");
+    } finally {
+      supabaseSyncRunningRef.current = false;
+      setSupabaseSyncRunning(false);
+    }
   }
 
   async function connectGoogleDrive() {
@@ -1833,7 +2115,49 @@ function App() {
 
           {view === "backup" && (
             <section className="feature-page backup-page">
-              <div className="feature-intro"><span className="feature-icon"><Cloud size={22} /></span><div><h2>Back up & sync your library</h2><p>Keep uploaded photos and library details available on your laptop and phone with Google Drive.</p></div></div>
+              <div className="feature-intro"><span className="feature-icon"><Cloud size={22} /></span><div><h2>Back up & sync your library</h2><p>Sync your private photo library between devices with Supabase, or use Google Drive backup.</p></div></div>
+              <div className={supabaseSession ? "backup-connected-notice" : "backup-demo-notice"}>
+                {supabaseSession ? <Check size={19} /> : <Info size={19} />}
+                <div>
+                  <strong>{!isSupabaseConfigured ? "Supabase setup required" : supabaseSession ? "Supabase account connected" : "Sign in to sync with Supabase"}</strong>
+                  <p>{!isSupabaseConfigured
+                    ? "Add the Supabase project URL and publishable key as VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY in your Vercel project settings, then redeploy."
+                    : supabaseSession
+                      ? `Signed in as ${supabaseSession.user.email || "your Supabase account"}. Media is stored privately in your account.`
+                      : "Create an account or sign in to sync uploaded photos, videos, and albums across your devices."}</p>
+                </div>
+                <span>{supabaseSession ? "CONNECTED" : isSupabaseConfigured ? "ACCOUNT" : "SETUP"}</span>
+              </div>
+              {isSupabaseConfigured && <div className="drive-setup-card supabase-auth-card">
+                {supabaseSession ? <>
+                  <div className="supabase-account-row">
+                    <div><strong>{supabaseSession.user.email || "Supabase account"}</strong><small>Cloud media and library metadata are private to this signed-in account.</small></div>
+                    <button className="outline-button" disabled={supabaseAuthBusy || supabaseSyncRunning} onClick={signOutSupabase}>Sign out</button>
+                  </div>
+                </> : <form onSubmit={(event) => { event.preventDefault(); submitSupabaseAuth(supabaseAuthMode); }}>
+                  <div className="supabase-auth-tabs">
+                    <button type="button" className={supabaseAuthMode === "signin" ? "supabase-auth-active" : ""} onClick={() => setSupabaseAuthMode("signin")}>Sign in</button>
+                    <button type="button" className={supabaseAuthMode === "signup" ? "supabase-auth-active" : ""} onClick={() => setSupabaseAuthMode("signup")}>Create account</button>
+                  </div>
+                  <label htmlFor="supabase-email">Email</label>
+                  <input id="supabase-email" type="email" autoComplete="email" required value={supabaseEmail} onChange={(event) => setSupabaseEmail(event.target.value)} />
+                  <label htmlFor="supabase-password">Password</label>
+                  <input id="supabase-password" type="password" autoComplete={supabaseAuthMode === "signup" ? "new-password" : "current-password"} minLength={8} required value={supabasePassword} onChange={(event) => setSupabasePassword(event.target.value)} />
+                  <div className="drive-connect-actions">
+                    <button className="primary-cta" type="submit" disabled={!supabaseAuthReady || supabaseAuthBusy}>
+                      {supabaseAuthBusy ? "Working…" : supabaseAuthMode === "signup" ? "Create account" : "Sign in"}
+                    </button>
+                    <span>Password is sent directly to Supabase Auth, never stored in the photo library.</span>
+                  </div>
+                </form>}
+              </div>}
+              {supabaseSession && <div className="backup-action-row supabase-sync-row">
+                <div><strong>{supabaseSyncRunning ? `Syncing ${supabaseSyncProgress.completed} of ${supabaseSyncProgress.total}` : supabaseLastSyncAt ? "Last Supabase sync" : "Supabase sync ready"}</strong><small>{supabaseLastSyncAt ? new Date(supabaseLastSyncAt).toLocaleString() : "Sync uploaded media and library changes across devices."}</small></div>
+                <div className="backup-action-buttons">
+                  <button className="primary-cta" disabled={supabaseSyncRunning || !storageReady} onClick={syncSupabaseLibrary}><Cloud size={17} />{supabaseSyncRunning ? "Syncing…" : "Sync with Supabase"}</button>
+                </div>
+                {supabaseSyncRunning && <div className="backup-progress" role="progressbar" aria-valuenow={supabaseSyncProgress.completed} aria-valuemin={0} aria-valuemax={supabaseSyncProgress.total}><span style={{ width: `${supabaseSyncProgress.total ? (supabaseSyncProgress.completed / supabaseSyncProgress.total) * 100 : 0}%` }} /></div>}
+              </div>}
               <div className={driveConnected ? "backup-connected-notice" : "backup-demo-notice"}>
                 {driveConnected ? <Check size={19} /> : <Info size={19} />}
                 <div><strong>{driveConnected ? "Google Drive connected" : "Google Drive needs app setup"}</strong><p>{driveConnected ? "Connected for this browser session. For your security, the Google access token is kept in memory and isn’t saved." : "Create a Google OAuth Web client ID, enable the Google Drive API, and add this site’s origin to the authorized JavaScript origins. Then enter the client ID below."}</p></div>

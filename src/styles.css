@@ -125,6 +125,9 @@ button:focus-visible, input:focus-visible { outline: 2px solid #78a5ff; outline-
 .viewer-video { background: #090a0d; }
 .viewer-stage-zoomed { display: block; }
 .viewer-stage-zoomed .viewer-image { max-width: none; max-height: none; margin: 0 auto; }
+.missing-media-preview { width: 100%; min-height: 170px; aspect-ratio: 4 / 3; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 9px; background: #e9edf4; color: #667085; text-align: center; font-size: 12px; }
+.missing-media-viewer { width: min(70vw, 680px); height: min(65vh, 480px); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; border: 1px solid #444a53; border-radius: 12px; background: #24272b; color: #c7ccd4; text-align: center; font-size: 14px; }
+.missing-media-picker { width: 100%; height: 100%; display: grid; place-items: center; color: #667085; }
 .photo-card video { width: 100%; height: 100%; display: block; object-fit: cover; transition: transform .35s ease; }
 .photo-card:hover video { transform: scale(1.045); }
 .picker-photo video { display: block; width: 100%; height: 100%; object-fit: cover; }
@@ -230,6 +233,7 @@ button:focus-visible, input:focus-visible { outline: 2px solid #78a5ff; outline-
 .theme-after-dark .date-select,
 .theme-after-dark .text-button { color: #efb8ca; }
 .theme-after-dark .photo-card { background: #29242c; box-shadow: 0 1px 3px #09070a38; }
+.theme-after-dark .missing-media-preview { background: #29242c; color: #b9b1ba; }
 .theme-after-dark .photo-card:hover { box-shadow: 0 5px 16px #09070a65; }
 .theme-after-dark .active-filter span { background: #453541; color: #f4d0dc; }
 .theme-after-dark .active-filter button { color: #c1b5bc; }

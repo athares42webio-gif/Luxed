@@ -27,19 +27,29 @@ async function uploadMedia(client, userId, photo) {
 
 function serializePhoto(photo) {
   const {
-    src, fileBlob, mediaDirty, driveFileId, ...metadata
+    src, fileBlob, mediaDirty, driveFileId, mediaMissing, ...metadata
   } = photo;
+  if (mediaMissing) {
+    delete metadata.storagePath;
+    metadata.mediaMissing = true;
+  }
   return metadata;
 }
 
 async function restoreMedia(client, photo) {
-  if (!photo.storagePath) return photo;
+  if (!photo.storagePath) return photo.mediaMissing ? { ...photo, src: "" } : photo;
   const { data, error } = await client.storage.from(STORAGE_BUCKET).download(photo.storagePath);
-  if (error) throw new Error(`Could not download “${photo.title || "photo"}”: ${error.message}`);
+  if (error) {
+    if (String(error.statusCode) === "404" || error.message === "Object not found") {
+      return { ...photo, src: "", mediaMissing: true };
+    }
+    throw new Error(`Could not download “${photo.title || "photo"}”: ${error.message}`);
+  }
   return {
     ...photo,
     fileBlob: data,
     mediaDirty: false,
+    mediaMissing: false,
     src: URL.createObjectURL(data),
   };
 }
@@ -73,12 +83,6 @@ export async function loadLibrary(userId) {
 export async function saveLibrary(photos, albums, personNames, userId) {
   if (!userId) throw new Error("Sign in before saving your cloud library.");
   const client = requireSupabase();
-  const { data: previousLibrary, error: previousError } = await client
-    .from(LIBRARY_TABLE)
-    .select("photos")
-    .eq("user_id", userId)
-    .maybeSingle();
-  if (previousError) throw new Error(`Could not check your existing cloud library: ${previousError.message}`);
 
   const uploadedPhotos = await Promise.all(photos.map((photo) => uploadMedia(client, userId, photo)));
   const savedAlbums = albums.map((album) => {
@@ -103,17 +107,6 @@ export async function saveLibrary(photos, albums, personNames, userId) {
     }, { onConflict: "user_id" });
 
   if (error) throw new Error(`Could not save your cloud library: ${error.message}`);
-
-  const activePaths = new Set(uploadedPhotos.map((photo) => photo.storagePath).filter(Boolean));
-  const orphanedPaths = (previousLibrary?.photos || [])
-    .map((photo) => photo.storagePath)
-    .filter((path) => path && !activePaths.has(path));
-  if (orphanedPaths.length) {
-    const { error: cleanupError } = await client.storage.from(STORAGE_BUCKET).remove(orphanedPaths);
-    if (cleanupError) {
-      throw new Error(`Your library was saved, but removed media could not be cleaned up: ${cleanupError.message}`);
-    }
-  }
 
   return uploadedPhotos;
 }

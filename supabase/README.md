@@ -7,3 +7,5 @@
 5. Restart the Vite server after changing environment variables.
 
 The migration creates a private `user-photos` bucket and a `photo_libraries` table. Row-level security policies restrict library records and media paths to the authenticated owner. The frontend stores only the Supabase URL and public anon key; authorization is enforced by the user's session and database/storage policies.
+
+If a stored photo record points to a missing object, the app keeps the rest of the library available and marks that original as unavailable. Browser saves do not automatically delete unreferenced storage objects because concurrent tabs can otherwise remove media still in use; safe orphan cleanup should run through a coordinated server-side process.

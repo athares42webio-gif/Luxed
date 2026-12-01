@@ -51,7 +51,7 @@ function loadFaceEngine() {
 }
 
 function photoSyncSignature(photo) {
-  const { src, fileBlob, faces, faceAnalyzedAt, syncUpdatedAt, driveFileId, ...metadata } = photo;
+  const { src, fileBlob, faces, faceAnalyzedAt, syncUpdatedAt, driveFileId, mediaMissing, ...metadata } = photo;
   return JSON.stringify(metadata);
 }
 
@@ -159,6 +159,7 @@ function App() {
   const [authEmail, setAuthEmail] = useState("");
   const [authPassword, setAuthPassword] = useState("");
   const [librarySaveError, setLibrarySaveError] = useState("");
+  const [missingMediaCount, setMissingMediaCount] = useState(0);
   const [libraryLoadError, setLibraryLoadError] = useState("");
   const [libraryReloadKey, setLibraryReloadKey] = useState(0);
   const [loadedLibraryUserId, setLoadedLibraryUserId] = useState(null);
@@ -260,6 +261,8 @@ function App() {
       setStorageReady(false);
       setLoadedLibraryUserId(null);
       setLibraryLoadError("");
+      setLibrarySaveError("");
+      setMissingMediaCount(0);
       setPhotos(starterPhotos);
       setAlbums(initialAlbums);
       setPersonNames({});
@@ -269,6 +272,8 @@ function App() {
     let cancelled = false;
     setStorageReady(false);
     setLibraryLoadError("");
+    setLibrarySaveError("");
+    setMissingMediaCount(0);
     let loadFailed = false;
     loadLibrary(authUser.id).then((savedLibrary) => {
       if (cancelled) return;
@@ -289,6 +294,11 @@ function App() {
       setPhotos(restoredPhotos);
       setAlbums(restoredAlbums);
       setPersonNames(savedLibrary?.personNames || {});
+      const missingPhotos = restoredPhotos.filter((photo) => photo.mediaMissing);
+      setMissingMediaCount(missingPhotos.length);
+      if (missingPhotos.length) {
+        setNotice(`${missingPhotos.length} original ${missingPhotos.length === 1 ? "item is" : "items are"} missing from cloud storage. Re-upload originals if available.`);
+      }
       setLoadedLibraryUserId(authUser.id);
     }).catch((error) => {
       if (!cancelled) {
@@ -1247,10 +1257,13 @@ function App() {
               <div className="storage-copy"><strong>Supabase cloud storage</strong><span>{authUser.email}</span></div>
               <ChevronRight size={17} />
             </button>
-            <p className={`storage-usage${librarySaveError ? " storage-error" : ""}`}>
+            <p className={`storage-usage${librarySaveError || missingMediaCount ? " storage-error" : ""}`}>
               {savingLibrary
                 ? "Saving changes to your account…"
-                : librarySaveError || `${photos.length} items in your account library`}
+                : librarySaveError
+                  || (missingMediaCount
+                    ? `${missingMediaCount} original ${missingMediaCount === 1 ? "item" : "items"} missing`
+                    : `${photos.length} items in your account library`)}
             </p>
           </div>
         </aside>
@@ -1465,9 +1478,11 @@ function App() {
                   <div className="photo-grid">
                     {group.map((photo) => (
                       <article key={photo.id} className={`photo-card ${selected.includes(photo.id) ? "photo-selected" : ""}`} onClick={() => selected.length ? toggleSelected(photo.id) : view === "trash" ? null : openPhoto(photo)}>
-                        {photo.type === "video"
-                          ? <video src={photo.src} muted playsInline preload="metadata" aria-label={photo.title} />
-                          : <img src={photo.src} alt={photo.title} loading="lazy" />}
+                        {photo.mediaMissing
+                          ? <div className="missing-media-preview" role="img" aria-label={`${photo.title}: original unavailable`}><Image size={25} /><span>Original unavailable</span></div>
+                          : photo.type === "video"
+                            ? <video src={photo.src} muted playsInline preload="metadata" aria-label={photo.title} />
+                            : <img src={photo.src} alt={photo.title} loading="lazy" />}
                         {photo.type === "video" && <span className="video-badge">▶ VIDEO</span>}
                         <button className={`select-check ${selected.includes(photo.id) ? "checked" : ""}`} aria-label={selected.includes(photo.id) ? "Deselect photo" : "Select photo"} onClick={(event) => { event.stopPropagation(); toggleSelected(photo.id); }}>{selected.includes(photo.id) && <Check size={15} />}</button>
                         <button className="photo-more" aria-label="More options" onClick={(event) => { event.stopPropagation(); setMenuPhoto(menuPhoto === photo.id ? null : photo.id); }}><MoreHorizontal size={18} /></button>
@@ -1502,7 +1517,7 @@ function App() {
             <button className="viewer-back" aria-label="Close photo" onClick={() => { setActivePhoto(null); setEditorOpen(false); setSlideshowPlaying(false); }}><ArrowLeft size={21} /></button>
             <div className="viewer-title"><strong>{currentPhoto.title}</strong><span>{currentPhoto.date} · {currentPhoto.place}</span></div>
             <div className="viewer-actions">
-              {currentPhoto.type !== "video" && <button aria-label="Edit photo" onClick={(event) => { event.stopPropagation(); openEditor(); }}><SlidersHorizontal size={19} /></button>}
+              {currentPhoto.type !== "video" && !currentPhoto.mediaMissing && <button aria-label="Edit photo" onClick={(event) => { event.stopPropagation(); openEditor(); }}><SlidersHorizontal size={19} /></button>}
               {currentPhoto.fileBlob && <button aria-label={currentPhoto.edited ? "Download edited copy" : "Download original"} title={currentPhoto.edited ? "Download edited copy" : "Download original"} onClick={(event) => { event.stopPropagation(); downloadPhoto(currentPhoto); }}><Download size={19} /></button>}
               <button aria-label={slideshowPlaying ? "Pause slideshow" : "Start slideshow"} title={slideshowPlaying ? "Pause slideshow" : "Start slideshow"} disabled={editorOpen || visiblePhotos.length < 2} onClick={(event) => { event.stopPropagation(); setSlideshowPlaying((playing) => !playing); }}>{slideshowPlaying ? <Pause size={19} /> : <Play size={19} />}</button>
               <button aria-label="Add to favorites" onClick={(event) => { event.stopPropagation(); toggleFavorite(currentPhoto.id); }}><Heart size={20} fill={currentPhoto.favorite ? "currentColor" : "none"} /></button>
@@ -1513,7 +1528,9 @@ function App() {
           </div>
           {!editorOpen && <button className="viewer-arrow viewer-prev" aria-label="Previous photo" onClick={(event) => { event.stopPropagation(); stepPhoto(-1); }}><ChevronLeft size={26} /></button>}
           <div className={`viewer-stage ${zoomLevel > 1 && !editorOpen ? "viewer-stage-zoomed" : ""} ${editorOpen ? "editor-stage" : ""}`} onClick={(event) => event.stopPropagation()}>
-            {currentPhoto.type === "video"
+            {currentPhoto.mediaMissing
+              ? <div className="missing-media-viewer" role="img" aria-label={`${currentPhoto.title}: original unavailable`}><Image size={44} /><span>Original file unavailable in cloud storage</span></div>
+              : currentPhoto.type === "video"
               ? <video
                 className="viewer-image viewer-video"
                 src={currentPhoto.src}
@@ -1618,7 +1635,7 @@ function App() {
           <section className="album-modal photo-picker">
             <div className="modal-top"><span className="modal-icon"><Image size={20} /></span><button className="icon-button" aria-label="Close" onClick={() => { setPhotoPickerOpen(false); setPickerSelected([]); }}><X size={20} /></button></div>
             <h2>Add photos</h2><p>Select items from your library to add to {activeAlbum.title}.</p>
-            <div className="photo-picker-list">{photos.filter((photo) => !photo.trashed && !photo.archived && !(photo.albums || []).includes(activeAlbum.id)).map((photo) => <button key={photo.id} className={pickerSelected.includes(photo.id) ? "picker-photo picker-photo-selected" : "picker-photo"} onClick={() => setPickerSelected((current) => current.includes(photo.id) ? current.filter((id) => id !== photo.id) : [...current, photo.id])}>{photo.type === "video" ? <video src={photo.src} muted playsInline preload="metadata" /> : <img src={photo.src} alt="" />}<span className="picker-photo-check">{pickerSelected.includes(photo.id) && <Check size={14} />}</span></button>)}</div>
+            <div className="photo-picker-list">{photos.filter((photo) => !photo.trashed && !photo.archived && !(photo.albums || []).includes(activeAlbum.id)).map((photo) => <button key={photo.id} className={pickerSelected.includes(photo.id) ? "picker-photo picker-photo-selected" : "picker-photo"} onClick={() => setPickerSelected((current) => current.includes(photo.id) ? current.filter((id) => id !== photo.id) : [...current, photo.id])}>{photo.mediaMissing ? <span className="missing-media-picker"><Image size={20} /></span> : photo.type === "video" ? <video src={photo.src} muted playsInline preload="metadata" /> : <img src={photo.src} alt="" />}<span className="picker-photo-check">{pickerSelected.includes(photo.id) && <Check size={14} />}</span></button>)}</div>
             {!photos.some((photo) => !photo.trashed && !photo.archived && !(photo.albums || []).includes(activeAlbum.id)) && <p className="picker-empty">All your library photos are already in this album.</p>}
             <div className="modal-actions"><button className="cancel-button" onClick={() => { setPhotoPickerOpen(false); setPickerSelected([]); }}>Cancel</button><button className="primary-cta" disabled={!pickerSelected.length} onClick={addPickedPhotosToAlbum}>Add {pickerSelected.length || ""} photos</button></div>
           </section>

@@ -14,15 +14,65 @@ function safeFileName(fileName) {
   return (fileName || "photo").replace(/[^\w.-]/g, "_").slice(0, 180);
 }
 
+function isRetryableUploadError(error) {
+  if (error instanceof TypeError) return true;
+  const statusCode = Number(error?.statusCode);
+  return statusCode === 408 || statusCode === 425 || statusCode === 429 || statusCode >= 500;
+}
+
+function getErrorMessage(error) {
+  return error instanceof Error ? error.message : error?.message || String(error);
+}
+
 async function uploadMedia(client, userId, photo) {
   if (!photo.fileBlob || (!photo.mediaDirty && photo.storagePath)) return photo;
   const path = `${userId}/${encodeURIComponent(String(photo.id))}/${safeFileName(photo.fileName || photo.title)}`;
-  const { error } = await client.storage.from(STORAGE_BUCKET).upload(path, photo.fileBlob, {
-    contentType: photo.fileBlob.type || "application/octet-stream",
-    upsert: true,
-  });
-  if (error) throw new Error(`Could not upload “${photo.title || "photo"}”: ${error.message}`);
-  return { ...photo, storagePath: path, mediaDirty: false };
+  let lastError;
+
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    try {
+      const { error } = await client.storage.from(STORAGE_BUCKET).upload(path, photo.fileBlob, {
+        contentType: photo.fileBlob.type || "application/octet-stream",
+        upsert: true,
+      });
+      if (!error) return { ...photo, storagePath: path, mediaDirty: false };
+      lastError = error;
+    } catch (error) {
+      lastError = error;
+    }
+
+    if (!isRetryableUploadError(lastError) || attempt === 2) break;
+    await new Promise((resolve) => window.setTimeout(resolve, 400 * (2 ** attempt)));
+  }
+
+  throw new Error(`Could not upload “${photo.title || "photo"}”: ${getErrorMessage(lastError)}`);
+}
+
+async function uploadPhotos(client, userId, photos) {
+  const uploadedPhotos = new Array(photos.length);
+  const failures = [];
+  let nextIndex = 0;
+
+  async function uploadNext() {
+    while (nextIndex < photos.length) {
+      const index = nextIndex;
+      nextIndex += 1;
+      try {
+        uploadedPhotos[index] = await uploadMedia(client, userId, photos[index]);
+      } catch (error) {
+        failures.push(error);
+      }
+    }
+  }
+
+  await Promise.all(Array.from({ length: Math.min(3, photos.length) }, () => uploadNext()));
+  if (failures.length) {
+    const firstError = getErrorMessage(failures[0]);
+    throw new Error(failures.length === 1
+      ? firstError
+      : `${failures.length} images could not be uploaded. ${firstError}`);
+  }
+  return uploadedPhotos;
 }
 
 function serializePhoto(photo) {
@@ -102,7 +152,7 @@ export async function saveLibrary(photos, albums, personNames, userId) {
   if (!userId) throw new Error("Sign in before saving your cloud library.");
   const client = requireSupabase();
 
-  const uploadedPhotos = await Promise.all(photos.map((photo) => uploadMedia(client, userId, photo)));
+  const uploadedPhotos = await uploadPhotos(client, userId, photos);
   const savedAlbums = albums.map((album) => {
     const coverPhoto = uploadedPhotos.find((photo) => (
       String(photo.id) === String(album.coverPhotoId) || photo.src === album.cover

@@ -225,6 +225,7 @@ function App() {
   const [savingEdit, setSavingEdit] = useState(false);
   const [storageReady, setStorageReady] = useState(false);
   const [savingLibrary, setSavingLibrary] = useState(false);
+  const [librarySaveRetryKey, setLibrarySaveRetryKey] = useState(0);
   const [slideshowPlaying, setSlideshowPlaying] = useState(false);
   const [uploadMenu, setUploadMenu] = useState(false);
   const [afterDark, setAfterDark] = useState(() => localStorage.getItem("photos-theme") === "after-dark");
@@ -394,6 +395,7 @@ function App() {
     const timer = window.setTimeout(() => {
       inFlightSavesRef.current += 1;
       setSavingLibrary(true);
+      setLibrarySaveError("");
       const savePromise = saveQueueRef.current.then(() => (
         saveLibrary(photos, albums, personNames, userId)
       ));
@@ -424,7 +426,7 @@ function App() {
       });
     }, hasPendingMedia ? 0 : 350);
     return () => window.clearTimeout(timer);
-  }, [photos, albums, personNames, storageReady, authUser?.id, loadedLibraryUserId]);
+  }, [photos, albums, personNames, storageReady, authUser?.id, loadedLibraryUserId, librarySaveRetryKey]);
 
   useEffect(() => {
     if (!savingLibrary) return undefined;
@@ -1214,6 +1216,12 @@ function App() {
     if (fileInput.current) fileInput.current.value = "";
   }
 
+  function retryLibrarySave() {
+    if (savingLibrary || !librarySaveError) return;
+    setLibrarySaveRetryKey((key) => key + 1);
+    setNotice("Retrying save to your account…");
+  }
+
   async function submitEmailAuth(event) {
     event.preventDefault();
     if (!supabase || authBusy) return;
@@ -1499,6 +1507,16 @@ function App() {
               </div>}
             </div>
           </div>
+
+          {librarySaveError && (
+            <div className="library-save-alert" role="alert">
+              <Cloud size={19} />
+              <div><strong>Some images haven’t been saved</strong><span>{librarySaveError}</span></div>
+              <button type="button" onClick={retryLibrarySave} disabled={savingLibrary}>
+                {savingLibrary ? "Retrying…" : "Retry save"}
+              </button>
+            </div>
+          )}
 
           {selected.length > 0 && (
             <div className="selection-bar">

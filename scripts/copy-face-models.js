@@ -12,6 +12,8 @@ const modelFiles = [
   "facemesh.bin",
   "faceres.json",
   "faceres.bin",
+  "centernet.json",
+  "centernet.bin",
 ];
 
 mkdirSync(target, { recursive: true });

@@ -11,6 +11,7 @@ import { isSupabaseConfigured, supabase } from "./supabase.js";
 
 const image = (id, width = 900) => `https://images.unsplash.com/${id}?auto=format&fit=crop&w=${width}&q=85`;
 let faceEnginePromise;
+let tagEnginePromise;
 
 function loadFaceEngine() {
   if (!faceEnginePromise) {
@@ -48,6 +49,31 @@ function loadFaceEngine() {
     });
   }
   return faceEnginePromise;
+}
+
+function loadTagEngine() {
+  if (!tagEnginePromise) {
+    tagEnginePromise = import("@vladmandic/human").then(async ({ Human }) => {
+      const human = new Human({
+        backend: "webgl",
+        debug: false,
+        modelBasePath: "/models/",
+        warmup: "none",
+        face: { enabled: false },
+        body: { enabled: false },
+        hand: { enabled: false },
+        object: { enabled: true, minConfidence: 0.35, maxDetected: 20 },
+        segmentation: { enabled: false },
+        gesture: { enabled: false },
+      });
+      await human.load();
+      return human;
+    }).catch((error) => {
+      tagEnginePromise = null;
+      throw error;
+    });
+  }
+  return tagEnginePromise;
 }
 
 function photoSyncSignature(photo) {
@@ -171,6 +197,7 @@ function App() {
   const [editingPersonId, setEditingPersonId] = useState(null);
   const [personNameDraft, setPersonNameDraft] = useState("");
   const [faceScan, setFaceScan] = useState({ running: false, completed: 0, total: 0 });
+  const [tagScan, setTagScan] = useState({ running: false, completed: 0, total: 0 });
   const [query, setQuery] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
   const [activePhoto, setActivePhoto] = useState(null);
@@ -211,6 +238,7 @@ function App() {
   const searchInput = useRef(null);
   const dragDepth = useRef(0);
   const faceScanRunningRef = useRef(false);
+  const tagScanRunningRef = useRef(false);
   const photoSyncSnapshotRef = useRef(new Map());
   const albumSyncSnapshotRef = useRef(new Map());
   const pendingUploadIdsRef = useRef(new Set());
@@ -427,7 +455,7 @@ function App() {
     if (view === "photos" || view === "album") list = list.filter((p) => !p.archived && !p.trashed);
     if (query.trim()) {
       const q = query.toLowerCase();
-      list = list.filter((p) => `${p.title} ${p.place} ${p.date} ${(p.people || []).join(" ")}`.toLowerCase().includes(q));
+      list = list.filter((p) => `${p.title} ${p.place} ${p.date} ${(p.people || []).join(" ")} ${(p.tags || []).join(" ")}`.toLowerCase().includes(q));
     }
     if (filter === "videos") list = list.filter((p) => p.type === "video");
     if (filter === "favorites") list = list.filter((p) => p.favorite);
@@ -489,6 +517,13 @@ function App() {
     && (photo.fileBlob || photo.storagePath)
     && !photo.mediaMissing
     && !photo.faceAnalyzedAt
+  ));
+  const photosToTag = photos.filter((photo) => (
+    !photo.trashed
+    && photo.type !== "video"
+    && (photo.fileBlob || photo.storagePath)
+    && !photo.mediaMissing
+    && !photo.tagsAnalyzedAt
   ));
   const hasFaceData = photos.some((photo) => photo.faceAnalyzedAt || (photo.faces || []).length > 0);
 
@@ -705,6 +740,64 @@ function App() {
     } finally {
       faceScanRunningRef.current = false;
       setFaceScan((current) => ({ ...current, running: false }));
+    }
+  }
+
+  async function scanForTags(photoId = null) {
+    if (tagScanRunningRef.current) return;
+    const candidates = photos.filter((photo) => (
+      !photo.trashed
+      && photo.type !== "video"
+      && (photo.fileBlob || photo.storagePath)
+      && !photo.mediaMissing
+      && (photoId !== null
+        ? String(photo.id) === String(photoId)
+        : !photo.tagsAnalyzedAt)
+    ));
+    if (!candidates.length) {
+      setNotice(photoId ? "This photo is unavailable for tagging." : "There are no new photos to tag.");
+      return;
+    }
+
+    tagScanRunningRef.current = true;
+    setTagScan({ running: true, completed: 0, total: candidates.length });
+    let taggedCount = 0;
+    const failures = [];
+
+    try {
+      const human = await loadTagEngine();
+      for (let index = 0; index < candidates.length; index += 1) {
+        const photo = candidates[index];
+        try {
+          const bitmap = await createImageBitmap(await downloadPhotoMedia(photo));
+          let detections;
+          try {
+            detections = (await human.detect(bitmap)).object || [];
+          } finally {
+            bitmap.close();
+          }
+
+          const tags = [...new Set(detections
+            .filter((object) => object.score >= 0.35)
+            .map((object) => object.label))].slice(0, 8);
+          setPhotos((current) => current.map((item) => String(item.id) === String(photo.id)
+            ? { ...item, tags, tagsAnalyzedAt: Date.now() }
+            : item));
+          taggedCount += 1;
+        } catch (error) {
+          failures.push(`${photo.title}: ${error instanceof Error ? error.message : "analysis failed"}`);
+        }
+        setTagScan((current) => ({ ...current, completed: index + 1 }));
+      }
+
+      setNotice(failures.length
+        ? `${taggedCount} photos tagged; ${failures.length} could not be analyzed. ${failures[0]}`
+        : `${taggedCount} ${taggedCount === 1 ? "photo" : "photos"} tagged on this device.`);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Could not load the local object recognition model.");
+    } finally {
+      tagScanRunningRef.current = false;
+      setTagScan((current) => ({ ...current, running: false }));
     }
   }
 
@@ -1444,7 +1537,7 @@ function App() {
           )}
 
           {view === "utilities" && (
-            <section className="feature-page"><div className="feature-intro"><span className="feature-icon"><SlidersHorizontal size={22} /></span><div><h2>Make your library your own</h2><p>Helpful tools for organizing and managing your photos.</p></div></div><div className="utility-grid">{[[Sparkles, "Create", "Make a collage, animation, or movie"], [Archive, "Archive", "Hide photos from your main view"], [Trash2, "Recently deleted", "Restore items you recently deleted"], [Cloud, "Free up space", "Remove backed-up items from your device"]].map(([Icon, title, copy]) => <button className="utility-card" key={title} onClick={() => title === "Archive" ? navigate("archive") : title === "Recently deleted" ? navigate("trash") : setNotice(`${title} is ready to use`)}><span><Icon size={21} /></span><strong>{title}</strong><p>{copy}</p><ChevronRight size={17} /></button>)}</div></section>
+            <section className="feature-page"><div className="feature-intro"><span className="feature-icon"><SlidersHorizontal size={22} /></span><div><h2>Make your library your own</h2><p>Helpful tools for organizing and managing your photos.</p></div></div><div className="utility-grid">{[[Image, "Tag photos", "Identify objects privately on this device"], [Sparkles, "Create", "Make a collage, animation, or movie"], [Archive, "Archive", "Hide photos from your main view"], [Trash2, "Recently deleted", "Restore items you recently deleted"], [Cloud, "Free up space", "Remove backed-up items from your device"]].map(([Icon, title, copy]) => <button className="utility-card" key={title} disabled={title === "Tag photos" && (tagScan.running || photosToTag.length === 0)} onClick={() => title === "Tag photos" ? scanForTags() : title === "Archive" ? navigate("archive") : title === "Recently deleted" ? navigate("trash") : setNotice(`${title} is ready to use`)}><span><Icon size={21} /></span><strong>{title === "Tag photos" && photosToTag.length === 0 ? "Photos tagged" : title}</strong><p>{title === "Tag photos" && photosToTag.length > 0 ? `${copy} · ${photosToTag.length} ready` : copy}</p><ChevronRight size={17} /></button>)}</div>{tagScan.running && <div className="face-scan-progress" aria-live="polite"><span>{tagScan.completed === 0 ? "Loading local object recognition model…" : `Tagging photo ${tagScan.completed} of ${tagScan.total}`}</span><progress value={tagScan.completed} max={tagScan.total} /></div>}</section>
           )}
 
           {view === "backup" && (
@@ -1598,6 +1691,12 @@ function App() {
                 <p>{currentPhoto.date}</p>
                 <p><MapPin size={15} /> {currentPhoto.place || "No location"}</p>
                 <p><Image size={15} /> Added to your library</p>
+                <section className="photo-tags-section" aria-label="Photo tags">
+                  <div className="photo-tags-heading"><strong>Tags</strong><button type="button" onClick={() => scanForTags(currentPhoto.id)} disabled={tagScan.running || currentPhoto.type === "video" || currentPhoto.mediaMissing || !(currentPhoto.fileBlob || currentPhoto.storagePath)}>{tagScan.running ? "Scanning…" : currentPhoto.tagsAnalyzedAt ? "Analyze again" : "Find tags"}</button></div>
+                  {currentPhoto.tags?.length
+                    ? <div className="photo-tags">{currentPhoto.tags.map((tag) => <span className="photo-tag" key={tag}>{tag}</span>)}</div>
+                    : <p className="photo-tags-empty">{currentPhoto.tagsAnalyzedAt ? "No recognizable objects found." : "Recognize objects in this photo. Analysis stays on this device."}</p>}
+                </section>
                 <button className="info-album-button" onClick={startEditingPhotoDetails}><Pencil size={16} /> Edit details</button>
                 <button className="info-album-button" onClick={() => { setCreatingAlbum(true); setShowInfo(false); }}><Plus size={16} /> Add to album</button>
               </>}

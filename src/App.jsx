@@ -236,6 +236,8 @@ function App() {
   const [viewerImageSize, setViewerImageSize] = useState(null);
   const fileInput = useRef(null);
   const searchInput = useRef(null);
+  const viewerPointersRef = useRef(new Map());
+  const viewerGestureRef = useRef(null);
   const dragDepth = useRef(0);
   const faceScanRunningRef = useRef(false);
   const tagScanRunningRef = useRef(false);
@@ -548,6 +550,8 @@ function App() {
   useEffect(() => {
     setZoomLevel(1);
     setViewerImageSize(null);
+    viewerPointersRef.current.clear();
+    viewerGestureRef.current = null;
   }, [activePhoto?.id]);
 
   useEffect(() => {
@@ -624,8 +628,94 @@ function App() {
   function openPhoto(photo) {
     setZoomLevel(1);
     setViewerImageSize(null);
+    viewerPointersRef.current.clear();
+    viewerGestureRef.current = null;
     setDetailsEditing(false);
     setActivePhoto(photo);
+  }
+
+  function handleViewerWheel(event) {
+    if ((!event.ctrlKey && !event.metaKey) || editorOpen || currentPhoto?.type === "video") return;
+    event.preventDefault();
+    const delta = event.deltaMode === WheelEvent.DOM_DELTA_LINE
+      ? event.deltaY * 16
+      : event.deltaMode === WheelEvent.DOM_DELTA_PAGE
+        ? event.deltaY * event.currentTarget.clientHeight
+        : event.deltaY;
+    setZoomLevel((level) => Math.min(4, Math.max(1, level * Math.exp(-delta * 0.01))));
+  }
+
+  function handleViewerPointerDown(event) {
+    if (event.pointerType !== "touch" || editorOpen || currentPhoto?.type === "video") return;
+    event.currentTarget.setPointerCapture(event.pointerId);
+    const pointers = viewerPointersRef.current;
+    pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+
+    if (pointers.size >= 2) {
+      const [first, second] = Array.from(pointers.values());
+      viewerGestureRef.current = {
+        mode: "pinch",
+        startDistance: Math.hypot(second.x - first.x, second.y - first.y),
+        startZoom: zoomLevel,
+      };
+    } else if (zoomLevel > 1) {
+      viewerGestureRef.current = {
+        mode: "pan",
+        startX: event.clientX,
+        startY: event.clientY,
+        startScrollLeft: event.currentTarget.scrollLeft,
+        startScrollTop: event.currentTarget.scrollTop,
+      };
+    } else {
+      viewerGestureRef.current = null;
+    }
+  }
+
+  function handleViewerPointerMove(event) {
+    if (event.pointerType !== "touch") return;
+    const pointers = viewerPointersRef.current;
+    if (!pointers.has(event.pointerId)) return;
+    pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+
+    if (pointers.size >= 2) {
+      const [first, second] = Array.from(pointers.values());
+      const gesture = viewerGestureRef.current;
+      if (gesture?.mode !== "pinch" || !gesture.startDistance) return;
+      const distance = Math.hypot(second.x - first.x, second.y - first.y);
+      setZoomLevel(Math.min(4, Math.max(1, gesture.startZoom * distance / gesture.startDistance)));
+      return;
+    }
+
+    const gesture = viewerGestureRef.current;
+    if (gesture?.mode !== "pan") return;
+    event.currentTarget.scrollLeft = gesture.startScrollLeft - (event.clientX - gesture.startX);
+    event.currentTarget.scrollTop = gesture.startScrollTop - (event.clientY - gesture.startY);
+  }
+
+  function handleViewerPointerEnd(event) {
+    if (event.pointerType !== "touch") return;
+    const pointers = viewerPointersRef.current;
+    pointers.delete(event.pointerId);
+
+    if (pointers.size === 1 && zoomLevel > 1) {
+      const [point] = pointers.values();
+      viewerGestureRef.current = {
+        mode: "pan",
+        startX: point.x,
+        startY: point.y,
+        startScrollLeft: event.currentTarget.scrollLeft,
+        startScrollTop: event.currentTarget.scrollTop,
+      };
+    } else if (pointers.size >= 2) {
+      const [first, second] = Array.from(pointers.values());
+      viewerGestureRef.current = {
+        mode: "pinch",
+        startDistance: Math.hypot(second.x - first.x, second.y - first.y),
+        startZoom: zoomLevel,
+      };
+    } else {
+      viewerGestureRef.current = null;
+    }
   }
 
   function startEditingPhotoDetails() {
@@ -1630,7 +1720,15 @@ function App() {
             </div>
           </div>
           {!editorOpen && <button className="viewer-arrow viewer-prev" aria-label="Previous photo" onClick={(event) => { event.stopPropagation(); stepPhoto(-1); }}><ChevronLeft size={26} /></button>}
-          <div className={`viewer-stage ${zoomLevel > 1 && !editorOpen ? "viewer-stage-zoomed" : ""} ${editorOpen ? "editor-stage" : ""}`} onClick={(event) => event.stopPropagation()}>
+          <div
+            className={`viewer-stage ${zoomLevel > 1 && !editorOpen ? "viewer-stage-zoomed" : ""} ${editorOpen ? "editor-stage" : ""} ${currentPhoto.type !== "video" && !editorOpen ? "viewer-stage-touch-zoom" : ""}`}
+            onClick={(event) => event.stopPropagation()}
+            onWheel={handleViewerWheel}
+            onPointerDown={handleViewerPointerDown}
+            onPointerMove={handleViewerPointerMove}
+            onPointerUp={handleViewerPointerEnd}
+            onPointerCancel={handleViewerPointerEnd}
+          >
             {currentPhoto.mediaMissing
               ? <div className="missing-media-viewer" role="img" aria-label={`${currentPhoto.title}: original unavailable`}><Image size={44} /><span>Original file unavailable in cloud storage</span></div>
               : currentPhoto.type === "video"

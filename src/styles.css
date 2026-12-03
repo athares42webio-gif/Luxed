@@ -132,6 +132,7 @@ button:focus-visible, input:focus-visible { outline: 2px solid #78a5ff; outline-
 @media (max-width: 620px) { .photo-grid { column-count: 3; column-gap: 5px; }.photo-card { margin-bottom: 5px; border-radius: 6px; } }
 
 .viewer-stage { position: absolute; inset: 74px 65px 62px; overflow: auto; display: flex; align-items: center; justify-content: center; }
+.viewer-stage-touch-zoom { touch-action: none; overscroll-behavior: contain; }
 .viewer-image { display: block; flex: none; width: auto; height: auto; max-width: calc(100vw - 180px); max-height: calc(100vh - 150px); object-fit: contain; }
 .viewer-video { background: #090a0d; }
 .viewer-stage-zoomed { display: block; }

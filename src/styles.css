@@ -615,3 +615,212 @@ button:focus-visible, input:focus-visible { outline: 2px solid #78a5ff; outline-
   .transform-actions button { flex: 1; }
   .editor-footer { bottom: -12px; margin: 10px -17px -12px; padding: 10px 17px; }
 }
+
+:root {
+  --glass-surface: rgba(255, 255, 255, .58);
+  --glass-surface-strong: rgba(255, 255, 255, .78);
+  --glass-edge: rgba(255, 255, 255, .82);
+  --glass-shadow: 0 12px 34px rgba(65, 81, 110, .1), inset 0 1px 0 rgba(255, 255, 255, .82);
+}
+
+body {
+  background:
+    radial-gradient(ellipse at 10% 4%, rgba(177, 213, 255, .56), transparent 36%),
+    radial-gradient(ellipse at 87% 14%, rgba(223, 195, 249, .43), transparent 34%),
+    radial-gradient(ellipse at 56% 98%, rgba(181, 232, 220, .36), transparent 42%),
+    #eff3f9;
+  background-attachment: fixed;
+}
+
+.app-shell { background: transparent; }
+.topbar {
+  background: linear-gradient(110deg, rgba(255, 255, 255, .76), rgba(239, 245, 255, .65));
+  border-bottom: 1px solid rgba(255, 255, 255, .78);
+  box-shadow: 0 8px 28px rgba(62, 82, 116, .08), inset 0 1px 0 rgba(255, 255, 255, .85);
+  backdrop-filter: blur(26px) saturate(170%);
+  -webkit-backdrop-filter: blur(26px) saturate(170%);
+}
+.sidebar {
+  background: linear-gradient(155deg, rgba(255, 255, 255, .62), rgba(239, 245, 255, .42));
+  border-right: 1px solid rgba(255, 255, 255, .76);
+  backdrop-filter: blur(24px) saturate(160%);
+  -webkit-backdrop-filter: blur(24px) saturate(160%);
+}
+.main-content { background: transparent; }
+.search-box {
+  background: rgba(255, 255, 255, .5);
+  border: 1px solid rgba(255, 255, 255, .84);
+  box-shadow: inset 0 1px 2px rgba(255, 255, 255, .8), 0 5px 18px rgba(72, 92, 130, .07);
+  backdrop-filter: blur(18px) saturate(155%);
+  -webkit-backdrop-filter: blur(18px) saturate(155%);
+}
+.search-box.search-focused {
+  background: rgba(255, 255, 255, .8);
+  border-color: rgba(255, 255, 255, .96);
+  box-shadow: 0 6px 22px rgba(64, 86, 126, .13), inset 0 1px 0 #fff;
+}
+.new-album-button {
+  background: linear-gradient(135deg, rgba(218, 234, 255, .94), rgba(193, 218, 255, .76));
+  border: 1px solid rgba(255, 255, 255, .85);
+  box-shadow: 0 7px 20px rgba(73, 113, 180, .15), inset 0 1px 0 rgba(255, 255, 255, .9);
+}
+.nav-item.active,.album-link.album-active {
+  background: linear-gradient(115deg, rgba(211, 229, 255, .86), rgba(235, 243, 255, .68));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .85), 0 4px 12px rgba(76, 110, 165, .08);
+}
+.storage-card {
+  background: linear-gradient(135deg, rgba(255, 255, 255, .72), rgba(225, 236, 250, .55));
+  border: 1px solid rgba(255, 255, 255, .78);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .82), 0 6px 18px rgba(62, 82, 116, .07);
+}
+.upload-button,.round-action,.sort-button,.view-toggle,.outline-button,.memory-next {
+  background: var(--glass-surface);
+  border-color: var(--glass-edge);
+  box-shadow: 0 5px 16px rgba(62, 82, 116, .08), inset 0 1px 0 rgba(255, 255, 255, .9);
+  backdrop-filter: blur(14px) saturate(155%);
+  -webkit-backdrop-filter: blur(14px) saturate(155%);
+}
+.upload-button:hover,.round-action:hover,.view-toggle:hover,.outline-button:hover,.memory-next:hover {
+  background: var(--glass-surface-strong);
+  box-shadow: 0 8px 22px rgba(62, 82, 116, .13), inset 0 1px 0 #fff;
+}
+.round-action-on,.sort-button.sort-active {
+  background: linear-gradient(135deg, rgba(214, 231, 255, .9), rgba(241, 247, 255, .72));
+}
+.primary-cta {
+  background: linear-gradient(135deg, #5f91eb, #4776d5);
+  box-shadow: 0 7px 18px rgba(52, 97, 181, .23), inset 0 1px 0 rgba(255, 255, 255, .35);
+}
+.primary-cta:hover { background: linear-gradient(135deg, #5285e0, #3e69c6); }
+.memory-next { border-color: rgba(255, 255, 255, .9); }
+.photo-card {
+  border: 1px solid rgba(255, 255, 255, .8);
+  box-shadow: 0 6px 18px rgba(47, 62, 87, .1), inset 0 1px 0 rgba(255, 255, 255, .7);
+}
+.search-suggestions,.create-menu,.photo-menu,.sort-menu,.album-actions-menu {
+  background: rgba(250, 252, 255, .84);
+  border: 1px solid rgba(255, 255, 255, .9);
+  box-shadow: 0 18px 48px rgba(44, 59, 85, .18), inset 0 1px 0 rgba(255, 255, 255, .95);
+  backdrop-filter: blur(24px) saturate(165%);
+  -webkit-backdrop-filter: blur(24px) saturate(165%);
+}
+.sharing-card,.utility-card,.places-card,.backup-provider-card,.backup-options-card,.drive-setup-card,.auth-card,.album-modal {
+  background: var(--glass-surface);
+  border-color: var(--glass-edge);
+  box-shadow: var(--glass-shadow);
+  backdrop-filter: blur(22px) saturate(155%);
+  -webkit-backdrop-filter: blur(22px) saturate(155%);
+}
+.utility-card:hover,.sharing-card:hover {
+  background: rgba(255, 255, 255, .76);
+  border-color: rgba(255, 255, 255, .98);
+  box-shadow: 0 16px 38px rgba(65, 81, 110, .14), inset 0 1px 0 #fff;
+}
+.feature-icon,.storage-icon {
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .85), 0 5px 13px rgba(72, 104, 158, .1);
+}
+.auth-page {
+  background:
+    radial-gradient(ellipse at 18% 16%, rgba(177, 213, 255, .62), transparent 39%),
+    radial-gradient(ellipse at 84% 82%, rgba(223, 195, 249, .52), transparent 38%),
+    #eff3f9;
+}
+.auth-card { border-radius: 24px; }
+.album-modal { border-radius: 22px; }
+.modal-backdrop { background: rgba(35, 44, 62, .2); backdrop-filter: blur(9px); -webkit-backdrop-filter: blur(9px); }
+.viewer-top {
+  background: linear-gradient(180deg, rgba(15, 17, 21, .64), rgba(15, 17, 21, .28));
+  border-bottom: 1px solid rgba(255, 255, 255, .12);
+  backdrop-filter: blur(20px) saturate(145%);
+  -webkit-backdrop-filter: blur(20px) saturate(145%);
+}
+.info-panel,.editor-panel,.people-popover {
+  background: rgba(35, 38, 43, .78);
+  border: 1px solid rgba(255, 255, 255, .14);
+  box-shadow: 0 18px 48px rgba(0, 0, 0, .3), inset 0 1px 0 rgba(255, 255, 255, .1);
+  backdrop-filter: blur(26px) saturate(145%);
+  -webkit-backdrop-filter: blur(26px) saturate(145%);
+}
+.toast {
+  background: rgba(39, 43, 50, .78);
+  border: 1px solid rgba(255, 255, 255, .16);
+  box-shadow: 0 12px 32px rgba(30, 40, 56, .22), inset 0 1px 0 rgba(255, 255, 255, .12);
+  backdrop-filter: blur(20px) saturate(150%);
+  -webkit-backdrop-filter: blur(20px) saturate(150%);
+}
+
+.theme-after-dark {
+  --glass-surface: rgba(39, 34, 45, .68);
+  --glass-surface-strong: rgba(51, 44, 57, .82);
+  --glass-edge: rgba(255, 255, 255, .13);
+  --glass-shadow: 0 14px 36px rgba(0, 0, 0, .24), inset 0 1px 0 rgba(255, 255, 255, .1);
+  background:
+    radial-gradient(ellipse at 12% 3%, rgba(90, 66, 115, .34), transparent 38%),
+    radial-gradient(ellipse at 88% 12%, rgba(71, 91, 135, .28), transparent 36%),
+    radial-gradient(ellipse at 52% 100%, rgba(48, 101, 100, .2), transparent 44%),
+    #17151c;
+}
+.theme-after-dark .topbar {
+  background: linear-gradient(110deg, rgba(36, 31, 42, .78), rgba(32, 35, 49, .72));
+  border-color: rgba(255, 255, 255, .12);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, .18), inset 0 1px 0 rgba(255, 255, 255, .1);
+}
+.theme-after-dark .sidebar {
+  background: linear-gradient(155deg, rgba(36, 31, 42, .76), rgba(27, 30, 43, .64));
+  border-color: rgba(255, 255, 255, .12);
+}
+.theme-after-dark .main-content { background: transparent; }
+.theme-after-dark .search-box {
+  background: rgba(255, 255, 255, .07);
+  border-color: rgba(255, 255, 255, .14);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .08), 0 5px 18px rgba(0, 0, 0, .12);
+}
+.theme-after-dark .search-box.search-focused { background: rgba(255, 255, 255, .12); }
+.theme-after-dark .upload-button,.theme-after-dark .round-action,.theme-after-dark .sort-button,.theme-after-dark .view-toggle,.theme-after-dark .outline-button,.theme-after-dark .memory-next {
+  background: var(--glass-surface);
+  border-color: var(--glass-edge);
+  box-shadow: 0 5px 16px rgba(0, 0, 0, .16), inset 0 1px 0 rgba(255, 255, 255, .1);
+}
+.theme-after-dark .upload-button:hover,.theme-after-dark .round-action:hover,.theme-after-dark .view-toggle:hover,.theme-after-dark .outline-button:hover,.theme-after-dark .memory-next:hover {
+  background: var(--glass-surface-strong);
+}
+.theme-after-dark .new-album-button,.theme-after-dark .nav-item.active,.theme-after-dark .album-link.album-active {
+  background: linear-gradient(135deg, rgba(101, 71, 100, .72), rgba(67, 63, 99, .62));
+  border: 1px solid rgba(255, 255, 255, .13);
+  box-shadow: 0 7px 20px rgba(0, 0, 0, .2), inset 0 1px 0 rgba(255, 255, 255, .13);
+}
+.theme-after-dark .storage-card {
+  background: linear-gradient(135deg, rgba(255, 255, 255, .09), rgba(255, 255, 255, .04));
+  border-color: rgba(255, 255, 255, .12);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .08), 0 6px 18px rgba(0, 0, 0, .14);
+}
+.theme-after-dark .sharing-card,.theme-after-dark .utility-card,.theme-after-dark .places-card,.theme-after-dark .backup-provider-card,.theme-after-dark .backup-options-card,.theme-after-dark .drive-setup-card,.theme-after-dark .auth-card,.theme-after-dark .album-modal {
+  background: var(--glass-surface);
+  border-color: var(--glass-edge);
+  box-shadow: var(--glass-shadow);
+}
+.theme-after-dark .search-suggestions,.theme-after-dark .create-menu,.theme-after-dark .photo-menu,.theme-after-dark .sort-menu,.theme-after-dark .album-actions-menu {
+  background: rgba(37, 32, 43, .88);
+  border-color: rgba(255, 255, 255, .13);
+  box-shadow: 0 18px 48px rgba(0, 0, 0, .35), inset 0 1px 0 rgba(255, 255, 255, .1);
+}
+.theme-after-dark .utility-card:hover,.theme-after-dark .sharing-card:hover {
+  background: var(--glass-surface-strong);
+  border-color: rgba(255, 255, 255, .2);
+}
+.theme-after-dark.auth-page {
+  background:
+    radial-gradient(ellipse at 18% 16%, rgba(90, 66, 115, .4), transparent 40%),
+    radial-gradient(ellipse at 84% 82%, rgba(71, 91, 135, .32), transparent 38%),
+    #17151c;
+}
+
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .topbar,.sidebar,.search-box,.upload-button,.round-action,.sort-button,.view-toggle,.outline-button,.memory-next,.search-suggestions,.create-menu,.photo-menu,.sort-menu,.album-actions-menu,.sharing-card,.utility-card,.places-card,.backup-provider-card,.backup-options-card,.drive-setup-card,.auth-card,.album-modal {
+    background-color: rgba(248, 250, 253, .96);
+  }
+  .theme-after-dark .topbar,.theme-after-dark .sidebar,.theme-after-dark .search-box,.theme-after-dark .upload-button,.theme-after-dark .round-action,.theme-after-dark .sort-button,.theme-after-dark .view-toggle,.theme-after-dark .outline-button,.theme-after-dark .memory-next,.theme-after-dark .search-suggestions,.theme-after-dark .create-menu,.theme-after-dark .photo-menu,.theme-after-dark .sort-menu,.theme-after-dark .album-actions-menu,.theme-after-dark .sharing-card,.theme-after-dark .utility-card,.theme-after-dark .places-card,.theme-after-dark .backup-provider-card,.theme-after-dark .backup-options-card,.theme-after-dark .drive-setup-card,.theme-after-dark .auth-card,.theme-after-dark .album-modal {
+    background-color: rgba(36, 31, 42, .97);
+  }
+  .info-panel,.editor-panel,.people-popover,.toast { background-color: rgba(35, 38, 43, .98); }
+}

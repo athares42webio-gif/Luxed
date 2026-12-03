@@ -6,7 +6,7 @@ import {
   Settings, Share2, SlidersHorizontal, Sparkles, Trash2, Upload, Users, X,
   ZoomIn, ZoomOut, Moon, Sun, RotateCw, FlipHorizontal, Play, Pause, LogOut, Mail,
 } from "lucide-react";
-import { loadLibrary, saveLibrary } from "./storage.js";
+import { downloadPhotoMedia, loadLibrary, saveLibrary } from "./storage.js";
 import { isSupabaseConfigured, supabase } from "./supabase.js";
 
 const image = (id, width = 900) => `https://images.unsplash.com/${id}?auto=format&fit=crop&w=${width}&q=85`;
@@ -483,7 +483,13 @@ function App() {
     });
   }, [photos, personNames, peopleSort]);
 
-  const photosToScan = photos.filter((photo) => !photo.trashed && photo.type !== "video" && photo.fileBlob && !photo.faceAnalyzedAt);
+  const photosToScan = photos.filter((photo) => (
+    !photo.trashed
+    && photo.type !== "video"
+    && (photo.fileBlob || photo.storagePath)
+    && !photo.mediaMissing
+    && !photo.faceAnalyzedAt
+  ));
   const hasFaceData = photos.some((photo) => photo.faceAnalyzedAt || (photo.faces || []).length > 0);
 
   const groupedPhotos = useMemo(() => {
@@ -649,7 +655,7 @@ function App() {
       for (let index = 0; index < photosToScan.length; index += 1) {
         const photo = photosToScan[index];
         try {
-          const bitmap = await createImageBitmap(photo.fileBlob);
+          const bitmap = await createImageBitmap(await downloadPhotoMedia(photo));
           let detections;
           try {
             detections = (await human.detect(bitmap)).face;
@@ -974,22 +980,26 @@ function App() {
     }
   }
 
-  function downloadPhoto(photo) {
-    if (!photo.fileBlob) return;
-    const extension = photo.fileBlob.type.split("/")[1]?.split(";")[0] || "bin";
-    const baseName = photo.edited || !photo.fileName
-      ? `${photo.title}.${extension}`
-      : photo.fileName;
-    const filename = baseName.replace(/[<>:"/\\|?*\u0000-\u001f]/g, "_");
-    const url = URL.createObjectURL(photo.fileBlob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = filename;
-    document.body.append(link);
-    link.click();
-    link.remove();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-    setNotice("Download started");
+  async function downloadPhoto(photo) {
+    try {
+      const fileBlob = await downloadPhotoMedia(photo);
+      const extension = fileBlob.type.split("/")[1]?.split(";")[0] || "bin";
+      const baseName = photo.edited || !photo.fileName
+        ? `${photo.title}.${extension}`
+        : photo.fileName;
+      const filename = baseName.replace(/[<>:"/\\|?*\u0000-\u001f]/g, "_");
+      const url = URL.createObjectURL(fileBlob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = filename;
+      document.body.append(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setNotice("Download started");
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Could not download this photo.");
+    }
   }
 
   function uploadFiles(files) {
@@ -1491,7 +1501,7 @@ function App() {
                             <button onClick={() => { restorePhoto(photo.id); setMenuPhoto(null); }}><RotateCcw size={16} /> Restore</button>
                             <button onClick={() => { setPhotos((current) => current.filter((p) => p.id !== photo.id)); setMenuPhoto(null); setNotice("Photo permanently deleted"); }}><Trash2 size={16} /> Delete forever</button>
                           </> : <>
-                            {photo.fileBlob && <button onClick={() => { downloadPhoto(photo); setMenuPhoto(null); }}><Download size={16} /> {photo.edited ? "Download edited copy" : "Download original"}</button>}
+                            {(photo.fileBlob || photo.storagePath) && <button onClick={() => { downloadPhoto(photo); setMenuPhoto(null); }}><Download size={16} /> {photo.edited ? "Download edited copy" : "Download original"}</button>}
                             <button onClick={() => { toggleFavorite(photo.id); setMenuPhoto(null); }}><Heart size={16} /> {photo.favorite ? "Remove from favorites" : "Add to favorites"}</button>
                             <button onClick={() => { setPhotoFlag(photo.id, "archived", !photo.archived); setMenuPhoto(null); setNotice(photo.archived ? "Photo moved to library" : "Photo archived"); }}><Archive size={16} /> {photo.archived ? "Move to library" : "Archive"}</button>
                             <button onClick={() => { setPhotoFlag(photo.id, "trashed"); setMenuPhoto(null); setNotice("Photo moved to trash"); }}><Trash2 size={16} /> Move to trash</button>
@@ -1518,7 +1528,7 @@ function App() {
             <div className="viewer-title"><strong>{currentPhoto.title}</strong><span>{currentPhoto.date} · {currentPhoto.place}</span></div>
             <div className="viewer-actions">
               {currentPhoto.type !== "video" && !currentPhoto.mediaMissing && <button aria-label="Edit photo" onClick={(event) => { event.stopPropagation(); openEditor(); }}><SlidersHorizontal size={19} /></button>}
-              {currentPhoto.fileBlob && <button aria-label={currentPhoto.edited ? "Download edited copy" : "Download original"} title={currentPhoto.edited ? "Download edited copy" : "Download original"} onClick={(event) => { event.stopPropagation(); downloadPhoto(currentPhoto); }}><Download size={19} /></button>}
+              {(currentPhoto.fileBlob || currentPhoto.storagePath) && <button aria-label={currentPhoto.edited ? "Download edited copy" : "Download original"} title={currentPhoto.edited ? "Download edited copy" : "Download original"} onClick={(event) => { event.stopPropagation(); downloadPhoto(currentPhoto); }}><Download size={19} /></button>}
               <button aria-label={slideshowPlaying ? "Pause slideshow" : "Start slideshow"} title={slideshowPlaying ? "Pause slideshow" : "Start slideshow"} disabled={editorOpen || visiblePhotos.length < 2} onClick={(event) => { event.stopPropagation(); setSlideshowPlaying((playing) => !playing); }}>{slideshowPlaying ? <Pause size={19} /> : <Play size={19} />}</button>
               <button aria-label="Add to favorites" onClick={(event) => { event.stopPropagation(); toggleFavorite(currentPhoto.id); }}><Heart size={20} fill={currentPhoto.favorite ? "currentColor" : "none"} /></button>
               <button aria-label="Share" onClick={(event) => { event.stopPropagation(); sharePhoto(currentPhoto); }}><Share2 size={20} /></button>

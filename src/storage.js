@@ -36,22 +36,13 @@ function serializePhoto(photo) {
   return metadata;
 }
 
-async function restoreMedia(client, photo) {
-  if (!photo.storagePath) return photo.mediaMissing ? { ...photo, src: "" } : photo;
-  const { data, error } = await client.storage.from(STORAGE_BUCKET).download(photo.storagePath);
-  if (error) {
-    if (String(error.statusCode) === "404" || error.message === "Object not found") {
-      return { ...photo, src: "", mediaMissing: true };
-    }
-    throw new Error(`Could not download “${photo.title || "photo"}”: ${error.message}`);
-  }
-  return {
-    ...photo,
-    fileBlob: data,
-    mediaDirty: false,
-    mediaMissing: false,
-    src: URL.createObjectURL(data),
-  };
+export async function downloadPhotoMedia(photo) {
+  if (photo.fileBlob) return photo.fileBlob;
+  if (!photo.storagePath) throw new Error(`Could not download “${photo.title || "photo"}”: original file is unavailable.`);
+
+  const { data, error } = await requireSupabase().storage.from(STORAGE_BUCKET).download(photo.storagePath);
+  if (error) throw new Error(`Could not download “${photo.title || "photo"}”: ${error.message}`);
+  return data;
 }
 
 export async function loadLibrary(userId) {
@@ -66,7 +57,34 @@ export async function loadLibrary(userId) {
   if (error) throw new Error(`Could not load your cloud library: ${error.message}`);
   if (!data) return null;
 
-  const photos = await Promise.all((data.photos || []).map((photo) => restoreMedia(client, photo)));
+  const savedPhotos = data.photos || [];
+  const photosWithStorage = savedPhotos.filter((photo) => photo.storagePath && !photo.mediaMissing);
+  let signedUrlByPath = new Map();
+  if (photosWithStorage.length) {
+    const { data: signedFiles, error: signedError } = await client.storage
+      .from(STORAGE_BUCKET)
+      .createSignedUrls(photosWithStorage.map((photo) => photo.storagePath), 60 * 60 * 24);
+    if (signedError) throw new Error(`Could not load your cloud photos: ${signedError.message}`);
+    signedUrlByPath = new Map((signedFiles || []).map((file) => [file.path, file]));
+  }
+
+  const photos = savedPhotos.map((photo) => {
+    if (photo.mediaMissing) return { ...photo, src: "" };
+    if (!photo.storagePath) return photo;
+    const signedFile = signedUrlByPath.get(photo.storagePath);
+    if (signedFile?.error) {
+      const message = typeof signedFile.error === "string" ? signedFile.error : signedFile.error.message;
+      const statusCode = typeof signedFile.error === "object" ? signedFile.error.statusCode : undefined;
+      if (String(statusCode) === "404" || message === "Object not found") {
+        return { ...photo, src: "", mediaMissing: true };
+      }
+      throw new Error(`Could not load “${photo.title || "photo"}”: ${message || "could not create a private image URL"}.`);
+    }
+    if (!signedFile?.signedUrl) {
+      throw new Error(`Could not load “${photo.title || "photo"}”: could not create a private image URL.`);
+    }
+    return { ...photo, src: signedFile.signedUrl, mediaMissing: false };
+  });
   const photosById = new Map(photos.map((photo) => [String(photo.id), photo]));
   return {
     photos,

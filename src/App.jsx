@@ -1322,16 +1322,39 @@ function App() {
   const sortLabels = { auto: "Auto", oldest: "Oldest", name: "Name", place: "Location" };
 
   if (authLoading) {
-    return <main className="auth-page"><div className="auth-card" role="status">Checking your sign-in…</div></main>;
+    return <main className="auth-page theme-after-dark"><div className="auth-card" role="status">Checking your sign-in…</div></main>;
   }
 
   if (!authUser) {
     return (
-      <main className="auth-page">
-        <section className="auth-card">
-          <div className="auth-brand"><span className="brand-mark"><span /><span /><span /><span /></span><span>Photos</span></div>
-          <h1>{authMode === "sign-up" ? "Create your account" : "Your moments, together"}</h1>
-          <p>Sign in to open your private photo library.</p>
+      <main className="auth-page theme-after-dark">
+        <div className="auth-shell">
+          <section className="auth-showcase" aria-label="Photos, your private memory library">
+            <div className="auth-brand"><span className="brand-mark"><span /><span /><span /><span /></span><span>Photos</span><span className="auth-brand-status"><span /> MEMORY SYSTEM ONLINE</span></div>
+            <div className="auth-art" aria-hidden="true">
+              <span className="auth-art-orbit auth-orbit-one" />
+              <span className="auth-art-orbit auth-orbit-two" />
+              <span className="auth-art-orbit auth-orbit-three" />
+              <span className="auth-art-core"><Image size={34} strokeWidth={1.4} /></span>
+              <span className="auth-art-spark auth-spark-one"><Sparkles size={16} /></span>
+              <span className="auth-art-spark auth-spark-two"><Cloud size={17} /></span>
+              <span className="auth-art-spark auth-spark-three"><Heart size={15} /></span>
+            </div>
+            <div className="auth-showcase-copy">
+              <span className="auth-kicker"><span /> YOUR LIFE, IN HIGHER DEFINITION</span>
+              <h2>Memories made<br />to outlast time.</h2>
+              <p>A private, beautifully organized home for every photo, person, and place that matters.</p>
+              <div className="auth-feature-row">
+                <span><span className="auth-feature-dot" /> Yours alone</span>
+                <span><span className="auth-feature-dot" /> Ready everywhere</span>
+              </div>
+            </div>
+            <span className="auth-showcase-footer">PERSONAL ARCHIVE <span>·</span> EST. NOW</span>
+          </section>
+          <section className="auth-card">
+            <div className="auth-card-topline"><span>PRIVATE MEMORY CLOUD</span><span>SECURE ACCESS <span className="auth-lock-dot" /></span></div>
+            <h1>{authMode === "sign-up" ? "Create your account" : "Welcome back"}</h1>
+            <p>{authMode === "sign-up" ? "Create a private space for the moments you want to keep." : "Your memories are right where you left them."}</p>
           {!isSupabaseConfigured && <div className="auth-setup-help">
             <strong>Sign-in setup is required</strong>
             <ol>
@@ -1366,14 +1389,15 @@ function App() {
             </button>
           </p>
           <p className="auth-security-note">Your account is private. Photos are stored in Supabase Storage.</p>
-        </section>
+          </section>
+        </div>
       </main>
     );
   }
 
   if (libraryLoadError) {
     return (
-      <main className="auth-page">
+      <main className="auth-page theme-after-dark">
         <section className="auth-card" role="alert">
           <h1>Could not open your library</h1>
           <p>{libraryLoadError}</p>
@@ -1387,7 +1411,7 @@ function App() {
   }
 
   if (!storageReady || loadedLibraryUserId !== authUser.id) {
-    return <main className="auth-page"><div className="auth-card" role="status">Loading your private library…</div></main>;
+    return <main className="auth-page theme-after-dark"><div className="auth-card" role="status">Loading your private library…</div></main>;
   }
 
   return (
@@ -1715,7 +1739,6 @@ function App() {
                               alt={photo.title}
                               loading={prioritizedPhotoIds.has(photo.id) ? "eager" : "lazy"}
                               decoding="async"
-                              fetchPriority={prioritizedPhotoIds.has(photo.id) ? "high" : "auto"}
                             />}
                         {photo.type === "video" && <span className="video-badge">▶ VIDEO</span>}
                         <button className={`select-check ${selected.includes(photo.id) ? "checked" : ""}`} aria-label={selected.includes(photo.id) ? "Deselect photo" : "Select photo"} onClick={(event) => { event.stopPropagation(); toggleSelected(photo.id); }}>{selected.includes(photo.id) && <Check size={15} />}</button>

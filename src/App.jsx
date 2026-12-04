@@ -77,7 +77,10 @@ function loadTagEngine() {
 }
 
 function photoSyncSignature(photo) {
-  const { src, fileBlob, faces, faceAnalyzedAt, syncUpdatedAt, driveFileId, mediaMissing, ...metadata } = photo;
+  const {
+    src, thumbnailSrc, fileBlob, faces, faceAnalyzedAt, syncUpdatedAt,
+    driveFileId, mediaMissing, ...metadata
+  } = photo;
   return JSON.stringify(metadata);
 }
 
@@ -157,7 +160,10 @@ const starterPhotos = [
   { id: 18, src: image("photo-1469474968028-56623f02e42e"), date: "June 09, 2025", title: "Trail notes", place: "Zion National Park", people: [], albums: ["travel"], type: "photo" },
   { id: 19, src: image("photo-1500534314209-a25ddb2bd429"), date: "May 16, 2025", title: "Desert days", place: "Joshua Tree, California", people: ["Maya"], type: "photo" },
   { id: 20, src: image("photo-1470770841072-f978cf4d019e"), date: "May 16, 2025", title: "The quiet part", place: "Joshua Tree, California", people: [], type: "photo" },
-];
+].map((photo) => ({
+  ...photo,
+  thumbnailSrc: photo.src.replace("w=900&q=85", "w=480&q=68"),
+}));
 
 const initialAlbums = [
   { id: "favorites", title: "Favorites", smart: true, cover: starterPhotos[2].src },
@@ -228,7 +234,7 @@ function App() {
   const [librarySaveRetryKey, setLibrarySaveRetryKey] = useState(0);
   const [slideshowPlaying, setSlideshowPlaying] = useState(false);
   const [uploadMenu, setUploadMenu] = useState(false);
-  const [afterDark, setAfterDark] = useState(() => localStorage.getItem("photos-theme") === "after-dark");
+  const [afterDark, setAfterDark] = useState(() => localStorage.getItem("photos-theme") !== "light");
   const [sortMenuOpen, setSortMenuOpen] = useState(false);
   const [sortMode, setSortMode] = useState("auto");
   const [fullScreenUpload, setFullScreenUpload] = useState(false);
@@ -406,8 +412,17 @@ function App() {
         const byId = new Map(savedPhotos.map((photo) => [String(photo.id), photo]));
         setPhotos((current) => current.map((photo) => {
           const saved = byId.get(String(photo.id));
-          return saved?.storagePath && (photo.storagePath !== saved.storagePath || photo.mediaDirty)
-            ? { ...photo, storagePath: saved.storagePath, mediaDirty: false }
+          return saved?.storagePath && (
+            photo.storagePath !== saved.storagePath
+            || photo.thumbnailPath !== saved.thumbnailPath
+            || photo.mediaDirty
+          )
+            ? {
+              ...photo,
+              storagePath: saved.storagePath,
+              thumbnailPath: saved.thumbnailPath || photo.thumbnailPath,
+              mediaDirty: false,
+            }
             : photo;
         }));
         const completedUploads = savedPhotos.filter((photo) => (
@@ -490,7 +505,7 @@ function App() {
             photoCount: 0,
             latestDate: "",
             latestTimestamp: 0,
-            avatarSrc: photo.src,
+            avatarSrc: photo.thumbnailSrc || photo.src,
             avatarPosition: face.boxRaw
               ? `${(face.boxRaw[0] + face.boxRaw[2] / 2) * 100}% ${(face.boxRaw[1] + face.boxRaw[3] / 2) * 100}%`
               : "center",
@@ -539,6 +554,7 @@ function App() {
     });
     return [...groups.entries()];
   }, [visiblePhotos]);
+  const prioritizedPhotoIds = new Set(visiblePhotos.slice(0, 5).map((photo) => photo.id));
 
   useEffect(() => {
     if (!notice) return undefined;
@@ -1616,7 +1632,7 @@ function App() {
                       Select to merge
                     </label>
                     <button className="person-open" onClick={() => { setActivePersonId(person.id); navigate("person"); }}>
-                      <img src={person.avatarSrc} alt="" style={{ objectPosition: person.avatarPosition }} />
+                      <img src={person.avatarSrc} alt="" loading="lazy" decoding="async" style={{ objectPosition: person.avatarPosition }} />
                       <strong>{person.name}</strong>
                       <span>{person.photoCount} {person.photoCount === 1 ? "photo" : "photos"}</span>
                     </button>
@@ -1693,7 +1709,13 @@ function App() {
                           ? <div className="missing-media-preview" role="img" aria-label={`${photo.title}: original unavailable`}><Image size={25} /><span>Original unavailable</span></div>
                           : photo.type === "video"
                             ? <video src={photo.src} muted playsInline preload="metadata" aria-label={photo.title} />
-                            : <img src={photo.src} alt={photo.title} loading="lazy" />}
+                            : <img
+                              src={photo.thumbnailSrc || photo.src}
+                              alt={photo.title}
+                              loading={prioritizedPhotoIds.has(photo.id) ? "eager" : "lazy"}
+                              decoding="async"
+                              fetchPriority={prioritizedPhotoIds.has(photo.id) ? "high" : "auto"}
+                            />}
                         {photo.type === "video" && <span className="video-badge">▶ VIDEO</span>}
                         <button className={`select-check ${selected.includes(photo.id) ? "checked" : ""}`} aria-label={selected.includes(photo.id) ? "Deselect photo" : "Select photo"} onClick={(event) => { event.stopPropagation(); toggleSelected(photo.id); }}>{selected.includes(photo.id) && <Check size={15} />}</button>
                         <button className="photo-more" aria-label="More options" onClick={(event) => { event.stopPropagation(); setMenuPhoto(menuPhoto === photo.id ? null : photo.id); }}><MoreHorizontal size={18} /></button>
@@ -1860,7 +1882,7 @@ function App() {
           <section className="album-modal photo-picker">
             <div className="modal-top"><span className="modal-icon"><Image size={20} /></span><button className="icon-button" aria-label="Close" onClick={() => { setPhotoPickerOpen(false); setPickerSelected([]); }}><X size={20} /></button></div>
             <h2>Add photos</h2><p>Select items from your library to add to {activeAlbum.title}.</p>
-            <div className="photo-picker-list">{photos.filter((photo) => !photo.trashed && !photo.archived && !(photo.albums || []).includes(activeAlbum.id)).map((photo) => <button key={photo.id} className={pickerSelected.includes(photo.id) ? "picker-photo picker-photo-selected" : "picker-photo"} onClick={() => setPickerSelected((current) => current.includes(photo.id) ? current.filter((id) => id !== photo.id) : [...current, photo.id])}>{photo.mediaMissing ? <span className="missing-media-picker"><Image size={20} /></span> : photo.type === "video" ? <video src={photo.src} muted playsInline preload="metadata" /> : <img src={photo.src} alt="" />}<span className="picker-photo-check">{pickerSelected.includes(photo.id) && <Check size={14} />}</span></button>)}</div>
+            <div className="photo-picker-list">{photos.filter((photo) => !photo.trashed && !photo.archived && !(photo.albums || []).includes(activeAlbum.id)).map((photo) => <button key={photo.id} className={pickerSelected.includes(photo.id) ? "picker-photo picker-photo-selected" : "picker-photo"} onClick={() => setPickerSelected((current) => current.includes(photo.id) ? current.filter((id) => id !== photo.id) : [...current, photo.id])}>{photo.mediaMissing ? <span className="missing-media-picker"><Image size={20} /></span> : photo.type === "video" ? <video src={photo.src} muted playsInline preload="metadata" /> : <img src={photo.thumbnailSrc || photo.src} alt="" loading="lazy" decoding="async" />}<span className="picker-photo-check">{pickerSelected.includes(photo.id) && <Check size={14} />}</span></button>)}</div>
             {!photos.some((photo) => !photo.trashed && !photo.archived && !(photo.albums || []).includes(activeAlbum.id)) && <p className="picker-empty">All your library photos are already in this album.</p>}
             <div className="modal-actions"><button className="cancel-button" onClick={() => { setPhotoPickerOpen(false); setPickerSelected([]); }}>Cancel</button><button className="primary-cta" disabled={!pickerSelected.length} onClick={addPickedPhotosToAlbum}>Add {pickerSelected.length || ""} photos</button></div>
           </section>

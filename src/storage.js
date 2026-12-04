@@ -25,18 +25,56 @@ function getErrorMessage(error) {
 }
 
 async function uploadMedia(client, userId, photo) {
-  if (!photo.fileBlob || (!photo.mediaDirty && photo.storagePath)) return photo;
-  const path = `${userId}/${encodeURIComponent(String(photo.id))}/${safeFileName(photo.fileName || photo.title)}`;
+  if (!photo.fileBlob || (!photo.mediaDirty && photo.storagePath && (photo.type === "video" || photo.thumbnailPath))) return photo;
+  const photoFolder = `${userId}/${encodeURIComponent(String(photo.id))}`;
+  const path = photo.storagePath || `${photoFolder}/${safeFileName(photo.fileName || photo.title)}`;
+  const thumbnailPath = photo.type === "video" ? null : `${photoFolder}/thumbnail.webp`;
+  let thumbnailBlob;
+  if (thumbnailPath && (!photo.thumbnailPath || photo.mediaDirty)) {
+    let bitmap;
+    try {
+      bitmap = await createImageBitmap(photo.fileBlob);
+      const scale = Math.min(1, 480 / bitmap.width, 480 / bitmap.height);
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+      canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+      const context = canvas.getContext("2d");
+      if (!context) throw new Error("Your browser could not prepare an image preview.");
+      context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      thumbnailBlob = await new Promise((resolve, reject) => {
+        canvas.toBlob((result) => {
+          if (result) resolve(result);
+          else reject(new Error("Your browser could not create an image preview."));
+        }, "image/webp", 0.72);
+      });
+    } finally {
+      bitmap?.close();
+    }
+  }
   let lastError;
 
   for (let attempt = 0; attempt < 3; attempt += 1) {
     try {
-      const { error } = await client.storage.from(STORAGE_BUCKET).upload(path, photo.fileBlob, {
-        contentType: photo.fileBlob.type || "application/octet-stream",
-        upsert: true,
-      });
-      if (!error) return { ...photo, storagePath: path, mediaDirty: false };
-      lastError = error;
+      if (!photo.storagePath || photo.mediaDirty) {
+        const { error } = await client.storage.from(STORAGE_BUCKET).upload(path, photo.fileBlob, {
+          contentType: photo.fileBlob.type || "application/octet-stream",
+          upsert: true,
+        });
+        if (error) throw error;
+      }
+      if (thumbnailBlob && thumbnailPath) {
+        const { error } = await client.storage.from(STORAGE_BUCKET).upload(thumbnailPath, thumbnailBlob, {
+          contentType: thumbnailBlob.type || "image/png",
+          upsert: true,
+        });
+        if (error) throw error;
+      }
+      return {
+        ...photo,
+        storagePath: path,
+        ...(thumbnailPath ? { thumbnailPath } : {}),
+        mediaDirty: false,
+      };
     } catch (error) {
       lastError = error;
     }
@@ -77,7 +115,7 @@ async function uploadPhotos(client, userId, photos) {
 
 function serializePhoto(photo) {
   const {
-    src, fileBlob, mediaDirty, driveFileId, mediaMissing, ...metadata
+    src, thumbnailSrc, thumbnailBlob, fileBlob, mediaDirty, driveFileId, mediaMissing, ...metadata
   } = photo;
   if (mediaMissing) {
     delete metadata.storagePath;
@@ -109,11 +147,15 @@ export async function loadLibrary(userId) {
 
   const savedPhotos = data.photos || [];
   const photosWithStorage = savedPhotos.filter((photo) => photo.storagePath && !photo.mediaMissing);
+  const photosWithThumbnails = photosWithStorage.filter((photo) => photo.thumbnailPath);
   let signedUrlByPath = new Map();
   if (photosWithStorage.length) {
     const { data: signedFiles, error: signedError } = await client.storage
       .from(STORAGE_BUCKET)
-      .createSignedUrls(photosWithStorage.map((photo) => photo.storagePath), 60 * 60 * 24);
+      .createSignedUrls([
+        ...photosWithStorage.map((photo) => photo.storagePath),
+        ...photosWithThumbnails.map((photo) => photo.thumbnailPath),
+      ], 60 * 60 * 24);
     if (signedError) throw new Error(`Could not load your cloud photos: ${signedError.message}`);
     signedUrlByPath = new Map((signedFiles || []).map((file) => [file.path, file]));
   }
@@ -133,7 +175,13 @@ export async function loadLibrary(userId) {
     if (!signedFile?.signedUrl) {
       throw new Error(`Could not load “${photo.title || "photo"}”: could not create a private image URL.`);
     }
-    return { ...photo, src: signedFile.signedUrl, mediaMissing: false };
+    const signedThumbnail = photo.thumbnailPath ? signedUrlByPath.get(photo.thumbnailPath) : null;
+    return {
+      ...photo,
+      src: signedFile.signedUrl,
+      thumbnailSrc: signedThumbnail?.signedUrl || signedFile.signedUrl,
+      mediaMissing: false,
+    };
   });
   const photosById = new Map(photos.map((photo) => [String(photo.id), photo]));
   return {

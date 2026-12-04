@@ -72,6 +72,7 @@ async function uploadMedia(client, userId, photo) {
       return {
         ...photo,
         storagePath: path,
+        ...(thumbnailBlob ? { thumbnailSrc: URL.createObjectURL(thumbnailBlob) } : {}),
         ...(thumbnailPath ? { thumbnailPath } : {}),
         mediaDirty: false,
       };

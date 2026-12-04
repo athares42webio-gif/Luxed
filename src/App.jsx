@@ -420,6 +420,7 @@ function App() {
             ? {
               ...photo,
               storagePath: saved.storagePath,
+              thumbnailSrc: saved.thumbnailSrc || photo.thumbnailSrc,
               thumbnailPath: saved.thumbnailPath || photo.thumbnailPath,
               mediaDirty: false,
             }

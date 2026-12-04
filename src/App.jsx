@@ -6,7 +6,9 @@ import {
   Settings, Share2, SlidersHorizontal, Sparkles, Trash2, Upload, Users, X,
   ZoomIn, ZoomOut, Moon, Sun, RotateCw, FlipHorizontal, Play, Pause, LogOut, Mail,
 } from "lucide-react";
-import { downloadPhotoMedia, loadLibrary, saveLibrary } from "./storage.js";
+import {
+  clearCachedLibrary, downloadPhotoMedia, loadLibrary, readCachedLibrary, saveLibrary, writeCachedLibrary,
+} from "./storage.js";
 import { isSupabaseConfigured, supabase } from "./supabase.js";
 
 const image = (id, width = 900) => `https://images.unsplash.com/${id}?auto=format&fit=crop&w=${width}&q=85`;
@@ -253,6 +255,7 @@ function App() {
   const pendingUploadIdsRef = useRef(new Set());
   const saveQueueRef = useRef(Promise.resolve());
   const inFlightSavesRef = useRef(0);
+  const displayedLibraryUserIdRef = useRef(null);
   const authUserRef = useRef(authUser);
   authUserRef.current = authUser;
 
@@ -300,6 +303,7 @@ function App() {
       setLibraryLoadError("");
       setLibrarySaveError("");
       setMissingMediaCount(0);
+      displayedLibraryUserIdRef.current = null;
       setPhotos(starterPhotos);
       setAlbums(initialAlbums);
       setPersonNames({});
@@ -311,9 +315,15 @@ function App() {
     setLibraryLoadError("");
     setLibrarySaveError("");
     setMissingMediaCount(0);
+    if (displayedLibraryUserIdRef.current !== authUser.id) {
+      setPhotos([]);
+      setAlbums([]);
+      setPersonNames({});
+    }
     let loadFailed = false;
-    loadLibrary(authUser.id).then((savedLibrary) => {
-      if (cancelled) return;
+    let networkLoaded = false;
+    let cachedSnapshot = null;
+    const applyLibrary = (savedLibrary) => {
       const restoredPhotos = savedLibrary?.photos || starterPhotos;
       const restoredAlbums = savedLibrary?.albums || initialAlbums;
       if (!savedLibrary) {
@@ -336,12 +346,58 @@ function App() {
       if (missingPhotos.length) {
         setNotice(`${missingPhotos.length} original ${missingPhotos.length === 1 ? "item is" : "items are"} missing from cloud storage. Re-upload originals if available.`);
       }
+      displayedLibraryUserIdRef.current = authUser.id;
       setLoadedLibraryUserId(authUser.id);
+    };
+
+    readCachedLibrary(authUser.id).then((cachedLibrary) => {
+      if (!cancelled && !networkLoaded && cachedLibrary) {
+        cachedSnapshot = cachedLibrary;
+        applyLibrary(cachedLibrary.library);
+      }
+    }).catch((error) => {
+      console.error("Could not read the local photo cache.", error);
+    });
+
+    loadLibrary(authUser.id).then((savedLibrary) => {
+      networkLoaded = true;
+      if (cancelled) return;
+      const reuseCachedUrls = savedLibrary && cachedSnapshot
+        && cachedSnapshot.expiresAt > Date.now() + 60 * 60 * 1000;
+      const cachedPhotosById = reuseCachedUrls
+        ? new Map(cachedSnapshot.library.photos.map((photo) => [String(photo.id), photo]))
+        : new Map();
+      const libraryToDisplay = reuseCachedUrls
+        ? {
+          ...savedLibrary,
+          photos: savedLibrary.photos.map((photo) => {
+            const cachedPhoto = cachedPhotosById.get(String(photo.id));
+            const sameMedia = photo.storagePath
+              ? cachedPhoto?.storagePath === photo.storagePath
+                && cachedPhoto?.thumbnailPath === photo.thumbnailPath
+              : cachedPhoto?.src === photo.src;
+            return sameMedia
+              ? { ...photo, src: cachedPhoto.src, thumbnailSrc: cachedPhoto.thumbnailSrc }
+              : photo;
+          }),
+        }
+        : savedLibrary;
+      const libraryToCache = {
+        photos: libraryToDisplay?.photos || starterPhotos,
+        albums: libraryToDisplay?.albums || initialAlbums,
+        personNames: libraryToDisplay?.personNames || {},
+      };
+      applyLibrary(libraryToDisplay);
+      writeCachedLibrary(
+        authUser.id,
+        libraryToCache,
+        reuseCachedUrls ? cachedSnapshot.expiresAt : undefined,
+      ).catch((error) => {
+        console.error("Could not update the local photo cache.", error);
+      });
     }).catch((error) => {
       if (!cancelled) {
         loadFailed = true;
-        photoSyncSnapshotRef.current = new Map();
-        albumSyncSnapshotRef.current = new Map();
         setLibraryLoadError(error instanceof Error ? error.message : "Could not load your cloud library.");
       }
     }).finally(() => {
@@ -1290,7 +1346,14 @@ function App() {
   async function signOutAccount() {
     if (!supabase) return;
     const { error } = await supabase.auth.signOut();
-    if (error) setNotice(`Could not sign out: ${error.message}`);
+    if (error) {
+      setNotice(`Could not sign out: ${error.message}`);
+      return;
+    }
+    clearCachedLibrary(authUser.id).catch((cacheError) => {
+      console.error("Could not clear the local photo cache after signing out.", cacheError);
+    });
+    navigator.serviceWorker?.controller?.postMessage({ type: "CLEAR_PRIVATE_MEDIA" });
   }
 
   function heading() {
@@ -1395,7 +1458,7 @@ function App() {
     );
   }
 
-  if (libraryLoadError) {
+  if (libraryLoadError && loadedLibraryUserId !== authUser.id) {
     return (
       <main className="auth-page theme-after-dark">
         <section className="auth-card" role="alert">
@@ -1408,10 +1471,6 @@ function App() {
         </section>
       </main>
     );
-  }
-
-  if (!storageReady || loadedLibraryUserId !== authUser.id) {
-    return <main className="auth-page theme-after-dark"><div className="auth-card" role="status">Loading your private library…</div></main>;
   }
 
   return (
@@ -1512,6 +1571,13 @@ function App() {
         {sideOpen && <button className="sidebar-scrim" aria-label="Close menu" onClick={() => setSideOpen(false)} />}
 
         <main className="main-content">
+          {libraryLoadError && loadedLibraryUserId === authUser.id && (
+            <div className="library-load-alert" role="alert">
+              <Cloud size={18} />
+              <span>Showing your recent saved copy. {libraryLoadError}</span>
+              <button type="button" onClick={() => setLibraryReloadKey((key) => key + 1)}>Retry</button>
+            </div>
+          )}
           <div className="page-heading">
             <div>
               <div className="eyebrow">{view === "photos" ? "YOUR LIBRARY" : view === "album" ? "COLLECTION" : "YOUR LIBRARY"}</div>

@@ -2,6 +2,77 @@ import { supabase } from "./supabase.js";
 
 const STORAGE_BUCKET = "user-photos";
 const LIBRARY_TABLE = "photo_libraries";
+const LIBRARY_CACHE_DB = "photos-library-cache";
+const LIBRARY_CACHE_STORE = "libraries";
+const LIBRARY_CACHE_TTL = 22 * 60 * 60 * 1000;
+let libraryCacheDbPromise;
+
+function openLibraryCache() {
+  if (!libraryCacheDbPromise) {
+    libraryCacheDbPromise = new Promise((resolve, reject) => {
+      const request = indexedDB.open(LIBRARY_CACHE_DB, 1);
+      request.onupgradeneeded = () => {
+        request.result.createObjectStore(LIBRARY_CACHE_STORE, { keyPath: "userId" });
+      };
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error || new Error("Could not open the local photo cache."));
+      request.onblocked = () => reject(new Error("The local photo cache is blocked by another tab."));
+    }).catch((error) => {
+      libraryCacheDbPromise = null;
+      throw error;
+    });
+  }
+  return libraryCacheDbPromise;
+}
+
+export async function readCachedLibrary(userId) {
+  const db = await openLibraryCache();
+  const record = await new Promise((resolve, reject) => {
+    const transaction = db.transaction(LIBRARY_CACHE_STORE, "readonly");
+    const request = transaction.objectStore(LIBRARY_CACHE_STORE).get(userId);
+    request.onsuccess = () => resolve(request.result || null);
+    request.onerror = () => reject(request.error || new Error("Could not read the local photo cache."));
+    transaction.onabort = () => reject(transaction.error || new Error("Could not read the local photo cache."));
+  });
+  if (!record) return null;
+  if (record.expiresAt <= Date.now()) {
+    await clearCachedLibrary(userId);
+    return null;
+  }
+  return { library: record.library, expiresAt: record.expiresAt };
+}
+
+export async function writeCachedLibrary(userId, library, expiresAt = Date.now() + LIBRARY_CACHE_TTL) {
+  const db = await openLibraryCache();
+  const photos = library.photos.map((photo) => {
+    const {
+      fileBlob, thumbnailBlob, ...cachedPhoto
+    } = photo;
+    return cachedPhoto;
+  });
+  await new Promise((resolve, reject) => {
+    const transaction = db.transaction(LIBRARY_CACHE_STORE, "readwrite");
+    transaction.objectStore(LIBRARY_CACHE_STORE).put({
+      userId,
+      expiresAt,
+      library: { ...library, photos },
+    });
+    transaction.oncomplete = resolve;
+    transaction.onerror = () => reject(transaction.error || new Error("Could not save the local photo cache."));
+    transaction.onabort = () => reject(transaction.error || new Error("Could not save the local photo cache."));
+  });
+}
+
+export async function clearCachedLibrary(userId) {
+  const db = await openLibraryCache();
+  await new Promise((resolve, reject) => {
+    const transaction = db.transaction(LIBRARY_CACHE_STORE, "readwrite");
+    transaction.objectStore(LIBRARY_CACHE_STORE).delete(userId);
+    transaction.oncomplete = resolve;
+    transaction.onerror = () => reject(transaction.error || new Error("Could not clear the local photo cache."));
+    transaction.onabort = () => reject(transaction.error || new Error("Could not clear the local photo cache."));
+  });
+}
 
 function requireSupabase() {
   if (!supabase) {
@@ -28,7 +99,11 @@ async function uploadMedia(client, userId, photo) {
   if (!photo.fileBlob || (!photo.mediaDirty && photo.storagePath && (photo.type === "video" || photo.thumbnailPath))) return photo;
   const photoFolder = `${userId}/${encodeURIComponent(String(photo.id))}`;
   const path = photo.storagePath || `${photoFolder}/${safeFileName(photo.fileName || photo.title)}`;
-  const thumbnailPath = photo.type === "video" ? null : `${photoFolder}/thumbnail.webp`;
+  const thumbnailPath = photo.type === "video" ? null : (
+    photo.thumbnailPath && !photo.mediaDirty
+      ? photo.thumbnailPath
+      : `${photoFolder}/thumbnail-${Date.now()}.webp`
+  );
   let thumbnailBlob;
   if (thumbnailPath && (!photo.thumbnailPath || photo.mediaDirty)) {
     let bitmap;

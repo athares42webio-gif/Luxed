@@ -1582,12 +1582,6 @@ function App() {
             <div>
               <div className="eyebrow">{view === "photos" ? "YOUR LIBRARY" : view === "album" ? "COLLECTION" : "YOUR LIBRARY"}</div>
               <h1>{heading()}</h1>
-              {view === "photos" && <p className="page-subtitle">A little bit of everywhere, all in one place.</p>}
-              {view === "archive" && <p className="page-subtitle">Photos you’ve hidden from your main library.</p>}
-              {view === "trash" && <p className="page-subtitle">Items in trash are deleted after 60 days.</p>}
-              {view === "favorites" && <p className="page-subtitle">The moments you want to keep close.</p>}
-              {view === "album" && <p className="page-subtitle">{visiblePhotos.length} {visiblePhotos.length === 1 ? "photo" : "photos"}</p>}
-              {view === "search" && <p className="page-subtitle">{visiblePhotos.length} results for “{query}”</p>}
             </div>
             <div className="heading-actions">
               {isGallery && <div className="sort-control">
@@ -1642,24 +1636,6 @@ function App() {
                 <button title="Share" onClick={() => setNotice("Share link copied")}><Share2 size={18} /><span>Share</span></button>
               </>}
             </div>
-          )}
-
-          {view === "photos" && !query && (
-            <section className="memory-strip">
-              <div className="memory-card memory-feature" style={{ backgroundImage: `linear-gradient(180deg, transparent 38%, rgba(15,20,19,.66)), url("${image("photo-1470770841072-f978cf4d019e", 1100)}")` }}>
-                <span className="memory-label"><Sparkles size={14} /> A year ago</span>
-                <strong>That October in Slovenia</strong>
-                <span className="memory-date">October 18, 2024 · 12 photos</span>
-                <button aria-label="Open memory" onClick={() => navigate("memories")} />
-              </div>
-              <div className="memory-card memory-secondary" style={{ backgroundImage: `linear-gradient(180deg, transparent 38%, rgba(15,20,19,.62)), url("${image("photo-1507525428034-b723cf961d3e", 900)}")` }}>
-                <span className="memory-label"><Sparkles size={14} /> Your best of summer</span>
-                <strong>Slow days by the sea</strong>
-                <span className="memory-date">August 2025 · 8 photos</span>
-                <button aria-label="Open summer memory" onClick={() => navigate("memories")} />
-              </div>
-              <button className="memory-next" aria-label="More memories" onClick={() => navigate("memories")}><ChevronRight size={20} /></button>
-            </section>
           )}
 
           {view === "memories" && (

@@ -883,6 +883,29 @@ body {
   .photo-card { margin-bottom: 8px; }
 }
 
+.photo-grid.photo-grid-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 9px;
+}
+.photo-grid.photo-grid-grid .photo-card {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1.22 / 1;
+  margin: 0;
+}
+.photo-grid.photo-grid-grid .photo-card img { height: 100%; object-fit: cover; }
+@media (min-width: 1600px) {
+  .photo-grid.photo-grid-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 11px; }
+}
+@media (max-width: 1250px) {
+  .photo-grid.photo-grid-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+@media (max-width: 620px) {
+  .photo-grid.photo-grid-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .photo-grid.photo-grid-grid .photo-card { aspect-ratio: .95 / 1; }
+}
+
 .theme-after-dark {
   --glass-surface: rgba(11, 24, 43, .76);
   --glass-surface-strong: rgba(17, 37, 61, .9);

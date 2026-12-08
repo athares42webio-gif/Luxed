@@ -239,6 +239,8 @@ function App() {
   const [afterDark, setAfterDark] = useState(() => localStorage.getItem("photos-theme") !== "light");
   const [sortMenuOpen, setSortMenuOpen] = useState(false);
   const [sortMode, setSortMode] = useState("auto");
+  const [photoLayout, setPhotoLayout] = useState("masonry");
+  const [viewMenuOpen, setViewMenuOpen] = useState(false);
   const [fullScreenUpload, setFullScreenUpload] = useState(false);
   const [dragActive, setDragActive] = useState(false);
   const [zoomLevel, setZoomLevel] = useState(1);
@@ -1597,7 +1599,17 @@ function App() {
                 </div>}
               </div>}
               {isGallery && <button className={`round-action ${filter !== "all" ? "round-action-on" : ""}`} title="Filter photos" onClick={() => setFilter(filter === "all" ? "favorites" : filter === "favorites" ? "videos" : "all")}><ListFilter size={19} /></button>}
-              {view === "photos" && <button className="view-toggle" title="Change view" onClick={() => setNotice("You’re viewing photos in grid view")}><LayoutGrid size={18} /><ChevronDown size={14} /></button>}
+              {view === "photos" && <div className="sort-control">
+                <button className="view-toggle" aria-label="Change photo view" title="Change photo view" aria-haspopup="menu" aria-expanded={viewMenuOpen} onClick={() => setViewMenuOpen(!viewMenuOpen)}><LayoutGrid size={18} /><ChevronDown size={14} /></button>
+                {viewMenuOpen && <div className="sort-menu" role="menu">
+                  <p>PHOTO LAYOUT</p>
+                  {[["masonry", "Masonry view"], ["grid", "Grid view"]].map(([layout, label]) => (
+                    <button key={layout} role="menuitemradio" aria-checked={photoLayout === layout} className={`sort-option ${photoLayout === layout ? "selected" : ""}`} onClick={() => { setPhotoLayout(layout); setViewMenuOpen(false); }}>
+                      <span>{label}</span>{photoLayout === layout && <Check size={16} />}
+                    </button>
+                  ))}
+                </div>}
+              </div>}
               {view === "album" && <button className="outline-button" onClick={() => setPhotoPickerOpen(true)}><Plus size={17} /> Add photos</button>}
               {view === "album" && activeAlbum && !activeAlbum.smart && <div className="album-actions-control">
                 <button className="round-action" aria-label="Album options" aria-expanded={albumActionsOpen} onClick={() => setAlbumActionsOpen(!albumActionsOpen)}><Ellipsis size={19} /></button>
@@ -1769,7 +1781,7 @@ function App() {
                     const ids = group.map((p) => p.id);
                     setSelected((current) => ids.every((id) => current.includes(id)) ? current.filter((id) => !ids.includes(id)) : [...new Set([...current, ...ids])]);
                   }}>Select</button></div>
-                  <div className="photo-grid">
+                  <div className={`photo-grid ${photoLayout === "grid" ? "photo-grid-grid" : ""}`}>
                     {group.map((photo) => (
                       <article key={photo.id} className={`photo-card ${selected.includes(photo.id) ? "photo-selected" : ""}`} onClick={() => selected.length ? toggleSelected(photo.id) : view === "trash" ? null : openPhoto(photo)}>
                         {photo.mediaMissing

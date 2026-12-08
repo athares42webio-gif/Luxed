@@ -223,6 +223,7 @@ function App() {
   const [undoAction, setUndoAction] = useState(null);
   const [menuPhoto, setMenuPhoto] = useState(null);
   const [filter, setFilter] = useState("all");
+  const [privacyLocked, setPrivacyLocked] = useState(false);
   const [sideOpen, setSideOpen] = useState(false);
   const [showInfo, setShowInfo] = useState(false);
   const [detailsEditing, setDetailsEditing] = useState(false);
@@ -249,6 +250,7 @@ function App() {
   const searchInput = useRef(null);
   const viewerPointersRef = useRef(new Map());
   const viewerGestureRef = useRef(null);
+  const privacyTouchPointersRef = useRef(new Set());
   const dragDepth = useRef(0);
   const faceScanRunningRef = useRef(false);
   const tagScanRunningRef = useRef(false);
@@ -260,6 +262,21 @@ function App() {
   const displayedLibraryUserIdRef = useRef(null);
   const authUserRef = useRef(authUser);
   authUserRef.current = authUser;
+
+  useEffect(() => {
+    if (!authUser || authLoading || !/Android/i.test(navigator.userAgent)) return undefined;
+
+    const lockWhenHidden = () => {
+      if (document.visibilityState === "hidden") setPrivacyLocked(true);
+    };
+    const lockOnPageHide = () => setPrivacyLocked(true);
+    document.addEventListener("visibilitychange", lockWhenHidden);
+    window.addEventListener("pagehide", lockOnPageHide);
+    return () => {
+      document.removeEventListener("visibilitychange", lockWhenHidden);
+      window.removeEventListener("pagehide", lockOnPageHide);
+    };
+  }, [authLoading, authUser]);
 
   useEffect(() => {
     if (!isSupabaseConfigured) {
@@ -1483,6 +1500,29 @@ function App() {
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
     >
+      {privacyLocked && (
+        <div
+          className="privacy-lock-screen"
+          role="alertdialog"
+          aria-modal="true"
+          aria-label="Photos hidden while the app was in the background"
+          onPointerDown={(event) => {
+            if (event.pointerType !== "touch") return;
+            privacyTouchPointersRef.current.add(event.pointerId);
+            if (privacyTouchPointersRef.current.size >= 5) {
+              privacyTouchPointersRef.current.clear();
+              setPrivacyLocked(false);
+            }
+          }}
+          onPointerUp={(event) => privacyTouchPointersRef.current.delete(event.pointerId)}
+          onPointerCancel={(event) => privacyTouchPointersRef.current.delete(event.pointerId)}
+        >
+          <div className="privacy-lock-message">
+            <strong>Photos hidden</strong>
+            <span>Touch the screen with five fingers to reveal them.</span>
+          </div>
+        </div>
+      )}
       <header className="topbar">
         <button className="icon-button mobile-menu" aria-label="Open menu" onClick={() => setSideOpen(!sideOpen)}><Menu size={21} /></button>
         <button className="brand" onClick={() => navigate("photos")} aria-label="Photos home">

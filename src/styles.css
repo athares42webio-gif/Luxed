@@ -906,6 +906,34 @@ body {
   .photo-grid.photo-grid-grid .photo-card { aspect-ratio: .95 / 1; }
 }
 
+.privacy-lock-screen {
+  position: fixed;
+  z-index: 1000;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: rgba(3, 8, 17, .4);
+  -webkit-backdrop-filter: blur(28px) brightness(.42);
+  backdrop-filter: blur(28px) brightness(.42);
+  color: #f4f8ff;
+  text-align: center;
+  touch-action: none;
+  user-select: none;
+}
+.privacy-lock-message {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 20px 24px;
+  border: 1px solid rgba(220, 239, 255, .2);
+  border-radius: 16px;
+  background: rgba(8, 20, 36, .72);
+  box-shadow: 0 12px 40px rgba(0, 0, 0, .35);
+}
+.privacy-lock-message strong { font-size: 16px; }
+.privacy-lock-message span { color: #c1d3e6; font-size: 13px; }
+
 .theme-after-dark {
   --glass-surface: rgba(11, 24, 43, .76);
   --glass-surface-strong: rgba(17, 37, 61, .9);
